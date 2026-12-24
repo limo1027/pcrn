@@ -6,9 +6,9 @@
 ║                                            ║
 ╚════════════════════════════════════════════╝
 
-================================================================
-一、 变量定义
-================================================================
+:::chapter 一、 变量定义
+:::section 变量定义
+:::code
 - a <- 7                 (自动推断类型)
 - int x <- 9             (显式声明类型)
 - int x <- double b <- 9 (链式声明, 自动类型转换)
@@ -17,19 +17,21 @@
 - ref a <- b             (已移除: ECL 0.1.0 新内存模型起，静态检查报错
                           「ref 已移除」；请直接用 a <- b 做深拷贝)
 - const MAX <- 999       (常量声明, 修改会抛出 ConstChangingError)
+:::
 
-================================================================
-二、 基础类型
-================================================================
-* 标量型
+:::chapter 二、 基础类型
+:::section 标量型
+:::code
   - int:     整数 (任意精度)
   - i64:     64位整数 (固定宽度, 溢出回绕)
   - i32:     32位整数 (Win32 结构体用, 固定 32 位, 溢出回绕)
   - float:   64位双精度浮点数 (默认)
   - double:  128位高精度浮点数
   - bool:    True/False (或 true/false)
+:::
 
-* 复合型
+:::section 复合型
+:::code
   - list:    动态数组, 支持 list[int] 或 list[N] int 固定长度
              · list[int]     只声明元素类型
              · list[N] int   固定长度 N（长度在前、类型在后）
@@ -43,15 +45,19 @@
   - struct:  结构体 (声明内存布局；可作为普通变量类型，也用于 dll_import 签名)
   - buffer:  裸字节缓冲区，new_buffer(n) 创建，支持下标读写
   - generator: 生成器 (函数体含 yield 时调用返回的实例)
+:::
 
-* 下标访问 (list / dict / tuple / str / buffer 一致)
+:::section 下标访问 (list / dict / tuple / str / buffer 一致)
+:::code
   - list[i] / tuple[i] / str[i] / buffer[i] 越界 → IndexError
   - dict[k] 缺 key → KeyError（消息里带那个 key）
   - 对不可下标的对象取下标 / 下标赋值 → TypeError
   - 下标可以是 int / i64 / i32 / bool；负下标从末尾数
   - 下标赋值 l[i] <- v 越界同样是 IndexError
+:::
 
-* 特殊类型
+:::section 特殊类型
+:::code
   - str:     字符串, 长度任意
   - cstr:    C 风格字符串 (char*, dll_import 用)
   - ptr:     裸指针 (void*, dll_import 用)
@@ -60,19 +66,24 @@
   - null:    空指针 (释放内存或未初始化后的状态)
   - unknown: 未定义就使用变量时得到的特殊值
   - any:     任意类型
+:::
 
-* 修饰符
+:::section 修饰符
+:::code
   - public/private: 属性可见性 / DLL 导出可见性
   - const:          常量修饰
+:::
 
-* 精度说明
+:::section 精度说明
+:::code
   - float:  64 位双精度 (IEEE 754 binary64)
   - double: 128 位高精度 (IEEE 754 binary128)
   - int 是任意精度，没有固定字节大小；i64/i32 是定长，溢出回绕
+:::
 
-================================================================
-三、 字面量
-================================================================
+:::chapter 三、 字面量
+:::section 数字
+:::code
 # 数字
 a <- 42             # 十进制
 b <- -7             # 负数
@@ -80,37 +91,58 @@ c <- 0\b1010        # 二进制 (10)
 d <- 0\o755         # 八进制 (493)
 e <- 0\xFF          # 十六进制 (255)
 f <- 1_000_000      # 下划线分隔 (1000000)
+:::
 
+:::section 浮点数
+:::code
 # 浮点数
 pi <- 3.14159       # 默认 float (64位)
 pi_d <- 3.14159\d   # 后缀 \d 代表 double (128位)
 large <- 1.5\e10    # 科学计数法 (float)
 small <- 2\e-3      # 2 × 10^-3
+:::
 
+:::section 字符串
+:::code
 # 字符串
 s1 <- "Hello"
 s2 <- "你好, $name"  # 插值字符串
 s3 <- "Result: ${1 + 2}" # 表达式插值
 ws <- w"wide"        # 宽字符串
+:::
 
+:::section 代码对象
+:::code
 # 代码对象
 c <- `int x <- 42`  # 反引号定义代码块
 c.run()             # 运行代码块
+:::
 
+:::section list / dict / tuple
+:::code
 # list / dict / tuple
 l <- [1, 2, 3]
 d <- {"a": 1, "b": 2}
 t <- (1, 2, 3)
+:::
 
+:::section 固定长度 list
+:::code
 # 固定长度 list（元素数量必须等于 N）
 fl <- [1, 2, 3, 4, 5]   # 对应 list[5] int，少/多一个都抛 ValueError
+:::
 
+:::section 隐式乘法（数字在前）
+:::code
 # 隐式乘法（数字在前）
 2x                  # 2 * x
 2e10                # 2 * e10（e 是标识符）
 2d                  # 2 * d（d 是标识符）
 2x2                 # 2 * x2（标识符最长匹配）
+:::
 
+:::section 数字字面量标记（统一用 \）
+:::code
 * 数字字面量标记（统一用 \）
   - 十六进制: 0\xFF
   - 二进制:   0\b101
@@ -123,14 +155,20 @@ fl <- [1, 2, 3, 4, 5]   # 对应 list[5] int，少/多一个都抛 ValueError
   - 旧写法 0xFF / 0b101 / 0o111 不再有效（报词法错误，提示用 0\xFF 等）
   - 2e10 解析为 2 * e10（e 是标识符，隐式乘）
   - 3.14d 解析为 3.14 * d（d 是标识符）
+:::
 
+:::section 隐式乘法（数字在前）
+:::code
 * 隐式乘法（数字在前）
   - <数字字面量><标识符> → <数字> * <标识符>
   - 标识符按最长匹配：2x2 → 2 * x2（x2 是变量名）
   - 数字必须在前面；x2 是变量名，不是 x * 2
   - 不触发: 0x/0b/0o 前缀、科学计数法 2e10（这里 e 是标识符）、数字后跟 ( 或 [
   - 2f(x) → 2 * f(x)（标识符后跟 ( 时，标识符是函数名）
+:::
 
+:::section 转义字符 \
+:::code
 * 转义字符 \
   - 字符串里: \n \t \\ \" 等转义
   - 数字字面量里: \x (十六进制) \b (二进制) \o (八进制)
@@ -140,10 +178,11 @@ fl <- [1, 2, 3, 4, 5]   # 对应 list[5] int，少/多一个都抛 ValueError
     0\xFF  → 十六进制 255（\x 是标记，不是变量 x）
     2e10   → 2 * e10（e 是标识符，隐式乘）
     2\e10  → 2 × 10^10（\e 是标记）
+:::
 
-================================================================
-四、 控制流
-================================================================
+:::chapter 四、 控制流
+:::section 条件分支
+:::code
 1. 条件分支
 if bool:
     # 代码
@@ -152,7 +191,10 @@ elif bool:
 else:
     # 代码
 end
+:::
 
+:::section 循环结构
+:::code
 2. 循环结构
 for i in Iterable:  # 遍历容器
     # 代码
@@ -177,12 +219,18 @@ end
 while bool:
     # 代码
 end
+:::
 
+:::section 跳转语句
+:::code
 3. 跳转语句
 - continue: 跳过当前循环剩余部分，进入下一轮。
 - break:    跳出最近一层循环（match 内的 break 见第十一节）。
 - goto + label: 跳转到指定标签 (不能跨越函数)。
+:::
 
+:::section 类型判断 is / is not
+:::code
 4. 类型判断 is / is not
 if x is int:
     # x 是 int
@@ -207,30 +255,43 @@ end
 - 优先级和 == / != 同级，可以连着写：a is int and b is str。
 - AOT 与解释器一致（同上，走 is_type 指令）。
 - 注意 is 是关键字，不能再当变量名。
+:::
 
+:::section 逻辑运算符 and / or
+:::code
 5. 逻辑运算符 and / or
 - and / or 不短路：两侧表达式都会先求值，再决定结果。
 - 例如：false and f() 仍会执行 f()；true or f() 仍会执行 f()。
 - 需要短路行为时，请改用 if 判断。
+:::
 
-================================================================
-五、 函数
-================================================================
+:::chapter 五、 函数
+:::section 多行函数
+:::code
 1. 多行函数
 def function(int a, str *args, int key=1, **kw) -> int:
     return a + key
 end
+:::
 
+:::section 单行函数
+:::code
 2. 单行函数 (自动 return 表达式)
 f(x) -> int <- x + 1
+:::
 
+:::section return 规则
+:::code
 3. return 规则
 - return 无值      → 返回 none
 - return none      → 返回 none
 - return null      → 错误 (null 不能作为返回值)
 - return unknown   → 错误 (unknown 不能作为返回值)
 - 函数末尾无 return → 返回 none
+:::
 
+:::section 默认参数
+:::code
 4. 默认参数
 - 默认值可以是任意表达式，在**定义处求值一次**（和 Python 一样）：
     g <- 10
@@ -242,7 +303,10 @@ f(x) -> int <- x + 1
 - 默认值支持字面量、`none`/`null`、表达式、函数调用等；
   大写 `None` 等价于 `none`（大小写混用不报错）。
 - 带默认参数的函数不做 int 特化（保证少传参数时默认值生效）。
+:::
 
+:::section 作用域访问
+:::code
 5. 作用域访问
 x <- 9
 def f(x):
@@ -256,10 +320,16 @@ def f(x):
     end
     inner()
 end
+:::
 
+:::section 函数重载
+:::code
 6. 函数重载
 同名函数，如果参数类型不同，不会覆盖，而是重载。
+:::
 
+:::section 有限泛型（Finite Generics）
+:::code
 7. 有限泛型（Finite Generics）
 def T[int, float] max2(T a, T b) -> T:
     if a > b:
@@ -270,7 +340,10 @@ end
 
 print(max2(3, 7))        # 自动特化成 max2__int
 print(max2(2.5, 1.5))    # 自动特化成 max2__float
+:::
 
+:::section 语法
+:::code
 * 语法
   - def 后面先写占位符名字 T，再写方括号白名单 [int, float]，然后才是函数名。
   - T[...] 是封闭白名单：T 只能取列出的具体类型，域有限、可枚举。
@@ -283,7 +356,10 @@ print(max2(2.5, 1.5))    # 自动特化成 max2__float
             return tmp + c
         end
   - 函数体里可以写 `x is T`，特化时替换成具体类型。
+:::
 
+:::section 特化规则
+:::code
 * 特化规则
   - 调用时按实参类型决定 T，生成 f__int / f__float 这样的**普通函数**，
     同一个特化只生成一次，之后复用。
@@ -296,7 +372,10 @@ print(max2(2.5, 1.5))    # 自动特化成 max2__float
     推不出来时请先赋给带类型的变量。
   - 实参类型不在白名单 → 编译错误:
     「泛型函数 'max2' 不支持类型 'str'（T 允许: int, float）」
+:::
 
+:::section 重载规则
+:::code
 * 重载规则
   - 具体重载优先于泛型：同名普通函数里有精确匹配实参类型的签名时，
     调用走具体重载；否则走泛型特化。
@@ -318,7 +397,10 @@ print(max2(2.5, 1.5))    # 自动特化成 max2__float
       use a concrete type
   - 同一个 T 的实参类型冲突编译错误：
       Type mismatch ... (the same T must be the same concrete type)
+:::
 
+:::section 类内泛型方法
+:::code
 * 类内泛型方法
 class C:
     def T[int, float] m(T a) -> T:
@@ -331,7 +413,10 @@ print(c.m(1.5))     # 2.5
   - 类里的泛型方法按白名单预生成 m__int / m__float 等特化方法。
   - 调用点按实参类型在编译期改写为对应特化方法。
   - 支持继承来的泛型方法（按基类链查找模板）。
+:::
 
+:::section 泛型 public 导出
+:::code
 * 泛型 public 导出
 public def T[int, float] exp(T a) -> T:
     return a * 10
@@ -339,7 +424,10 @@ end
   - 泛型可以加 public；导出的是每个白名单特化：
     exp__int / exp__float（C ABI）。
   - 所有特化的参数/返回值都必须能映射成 C ABI 类型。
+:::
 
+:::section 限制
+:::code
 * 限制
   - 泛型函数可以定义在顶层，或作为类方法定义在类里；
     不能嵌套在普通函数体里。
@@ -347,12 +435,18 @@ end
   - 泛型函数体内部的类型检查放宽（T 具体类型未知），特化后会按具体类型
     重新编译一遍；所以真正的类型错误由编译期特化那一遍兜底。
   - 泛型之间可以互相调用（包括递归），特化层级超过 50 层报错。
+:::
 
+:::section 编译器/缓存
+:::code
 * 编译器/缓存
   - 特化发生在编译期（.eclc 里只有 f__int / f__float，没有模板），
     解释执行和 AOT 走同一份特化结果；AOT 下就是普通裸函数，零装箱。
   - AOT 与解释器的结果逐字节一致。
+:::
 
+:::section 生成器（yield）
+:::code
 8. 生成器（yield）
 def gen() -> generator:
     yield 1
@@ -363,7 +457,10 @@ g <- gen()          # 返回生成器实例，不执行函数体
 for x in g:         # 迭代：产出 1, 2
     print(x)
 end
+:::
 
+:::section 生成器语义
+:::code
 * 语义
   - 函数体含 yield → 函数是生成器函数，调用返回生成器实例。
   - yield expr：挂起当前执行，把 expr 产出给调用方；恢复时从下一行继续。
@@ -371,13 +468,19 @@ end
   - 生成器是 Iterable：for x in gen()、list(gen()) 都能用。
   - 生成器只能迭代一次；耗尽后再迭代得到空（或 StopIteration）。
   - return 在生成器里：结束生成器（return 无值）。
+:::
 
+:::section 生成器约束
+:::code
 * 约束
   - yield 只能在函数体里（不能在类体/顶层）。
   - 生成器函数返回类型是 generator，不要显式注解成别的类型。
   - yield 在 try/finally 里：正常耗尽时 finally 执行；提前丢弃的清理暂不支持。
   - 暂不支持 g.send(v) / g.throw(exc) / yield from（后续可加）。
+:::
 
+:::section 迭代协议（__iter__ / __next__）
+:::code
 9. 迭代协议（__iter__ / __next__）
 def __iter__() -> any:
     return self        # 生成器/迭代器返回自己
@@ -389,7 +492,10 @@ def __next__() -> any:
     end
     raise StopIteration
 end
+:::
 
+:::section 迭代协议语义
+:::code
 * 语义
   - for x in obj 先调 obj.__iter__() 拿迭代器，再反复调迭代器的 __next__()。
   - __iter__ 无输入、返回迭代器（生成器返回 self；容器返回新迭代器）。
@@ -397,7 +503,10 @@ end
   - StopIteration 是"结束信号"不是错误，for 会捕获它跳出。
   - 生成器自动实现 __iter__/__next__，用户不用手写。
   - 自定义容器手写 __iter__（返回迭代器实例）和迭代器的 __next__。
+:::
 
+:::section for 的脱糖
+:::code
 * for 的脱糖
   for x in obj: body end
   →
@@ -410,18 +519,27 @@ end
       end
       body
   end
+:::
 
+:::section 迭代协议约束
+:::code
 * 约束
   - 内建 list/dict/tuple/str/buffer 都实现 __iter__/__next__（内部实现）。
   - StopIteration 是内建异常名，可被 except 捕获。
   - 自定义类没有 __iter__ 时，for 抛 TypeError（不可迭代）。
+:::
 
+:::section 装饰器（@something）
+:::code
 10. 装饰器（@something）
 @something
 def func():
     ...
 end
+:::
 
+:::section 装饰器脱糖规则
+:::code
 * 脱糖规则
   @something
   def func():
@@ -432,7 +550,10 @@ end
       ...
   end
   func <- something(func)
+:::
 
+:::section 装饰器语义
+:::code
 * 语义
   - 先按普通函数定义 func，再求值 something(func)，
     并把返回值重新绑定到变量 func；之后调用 func 得到装饰后的结果。
@@ -443,7 +564,10 @@ end
       @obj.method  → func <- obj.method(func)
   - AOT 与解释器语义一致：装饰后的函数名按函数值调用，
     不能走编译期直接调用原函数的优化。
+:::
 
+:::section 装饰器示例
+:::code
 * 示例
   def trace(fn):
       def wrapper(*args):
@@ -459,17 +583,20 @@ end
   end
 
   print(add(2, 3))      # 输出 call 然后 5
+:::
 
+:::section 装饰器约束
+:::code
 * 约束
   - 只能装饰函数（def）；不能装饰 class / struct / 变量。
   - 泛型函数可以装饰：每个白名单特化（如 g__int / g__float）
     在定义处分别套一次装饰器。
   - 被装饰的函数不做 int 特化，避免绕过装饰后的函数值。
   - 类方法上的 @ 装饰暂未支持。
+:::
 
-================================================================
-六、 面向对象 (类)
-================================================================
+:::chapter 六、 面向对象 (类)
+:::code
 class a(b, c):
     # 继承 b 和 c
 
@@ -483,25 +610,35 @@ class a(b, c):
         self.value <- 1
     end
 end
+:::
 
+:::section self 是隐式的
+:::code
 * self 是隐式的
   - 方法定义里不写 self，self 不占参数位置。
   - 方法体里直接使用 self，指向当前实例。
   - 方法调用: obj.method()，不传 self。
   - 构造: Point(3, 4)，不传 self。
+:::
 
+:::section 继承调用
+:::code
 * 继承调用
   - using b / using c
   - 在方法体里通过基类名访问基类方法：b.method()
+:::
 
+:::section 属性
+:::code
 * 属性
   - self.attr <- value 设置实例属性。
   - self.attr 读取实例属性。
   - 类体里直接声明的变量会成为所有实例的初始属性。
+:::
 
-================================================================
-七、 魔法方法 (Magic Methods)
-================================================================
+:::chapter 七、 魔法方法 (Magic Methods)
+:::section 算术 / 位运算（双向协议）
+:::code
 * 算术 / 位运算（双向协议）
   a + b    →  a.__add__(b)
               失败（返回 none 或方法不存在）→ b.__radd__(a)
@@ -519,7 +656,10 @@ end
   a << b   →  a.__lshift__(b) → 失败回退 b.__rlshift__(a)
   a >> b   →  a.__rshift__(b) → 失败回退 b.__rrshift__(a)
   ~a       →  a.__invert__()    （一元运算无右项）
+:::
 
+:::section 比较运算（Python 风格反向）
+:::code
 * 比较运算（Python 风格反向）
   a == b   →  a.__eq__(b)    → 失败回退 b.__eq__(a)
   a != b   →  a.__ne__(b)    → 失败回退 b.__ne__(a)
@@ -527,22 +667,31 @@ end
   a <= b   →  a.__le__(b)    → 失败回退 b.__ge__(a)
   a > b    →  a.__gt__(b)    → 失败回退 b.__lt__(a)
   a >= b   →  a.__ge__(b)    → 失败回退 b.__le__(a)
+:::
 
+:::section 容器与类型（无右项）
+:::code
 * 容器与类型（无右项）
   a[b]     →  a.__getitem__(b)
   a(b)     →  a.__call__(b)
   str(a)   →  a.__str__()
+:::
 
+:::section 迭代协议
+:::code
 * 迭代协议
   for x in a  →  a.__iter__() 然后反复 a.__next__()
   StopIteration  → 迭代结束信号（不是错误，for 会捕获）
+:::
 
+:::section 上下文管理
+:::code
 * 上下文管理
   with a:  →  a.__enter__() / a.__leave__(exc_type, exc_value)
+:::
 
-================================================================
-八、 异常处理
-================================================================
+:::chapter 八、 异常处理
+:::code
 try:
     # 可能会报错的代码
     int x <- 10 / 0
@@ -556,12 +705,18 @@ finally:
     # 无论是否报错都执行
     print("清理工作完成。")
 end
+:::
 
+:::section raise 的几种写法
+:::code
 * raise 的几种写法
   raise ValueError("boom")      # 内建异常 + 消息
   raise ValueError              # 只有类型名
   raise "ValueError: boom"      # 字符串（冒号前是类型名）
+:::
 
+:::section 自定义异常类
+:::code
 * 自定义异常类
   继承内建异常类型的类可以直接 raise，实例的字段会保留：
   class MyErr(Exception):
@@ -585,22 +740,28 @@ end
   - 自定义异常对象 str() 走类的 __str__（没定义则输出 <类名 object>）。
   - 方法里可以写 `Exception.__init__(msg)`（等价 Python 的 super().__init__(msg)）：
     它把文本记在实例上，类没定义 __str__ 时 str(实例) 就用这段文本。
+:::
 
+:::section 下标越界/缺 key/不可下标
+:::code
 * 下标越界/缺 key/不可下标（解释器与 AOT 一致）
   - list/tuple/str/buffer 越界 → IndexError
   - list 赋值越界     → IndexError
   - dict 缺 key       → KeyError（消息带 key）
   - 对不可下标对象取下标 / 下标赋值 → TypeError
+:::
 
+:::section 内建异常
+:::code
 * 内建异常
   Exception / ValueError / TypeError / IndexError / KeyError /
   ZeroDivisionError / RuntimeError / NameError / AttributeError /
   ConstChangingError / SyntaxError / DllNotFoundError / OSError /
   StopIteration
+:::
 
-================================================================
-九、 导入模块 (Import)
-================================================================
+:::chapter 九、 导入模块 (Import)
+:::code
 # 方式一：直接导入 (模块成员以「模块名_成员名」扁平形式暴露)
 import math
 math_square(5)          # math 模块里的 square 函数，扁平名为 math_square
@@ -612,7 +773,10 @@ m_square(5)             # m 模块里的 square 函数，扁平名为 m_square
 # 方式三：从模块导入指定函数
 from math import square
 square(5)               # 直接使用，不加前缀
+:::
 
+:::section 命名规则
+:::code
 * 命名规则
   - 模块内成员以「模块名_成员名」的扁平形式暴露到当前命名空间。
   - 不使用点号访问（没有 math.square 这种写法）。
@@ -620,33 +784,49 @@ square(5)               # 直接使用，不加前缀
     导入后以 py_py 的名字可见（模块名 py + 类名 py）。
   - 命名约定「模块名_成员名」是文档建议，编译器只检查
     目标名字是否存在。
+:::
 
-================================================================
-十、 @@ 外部语言执行
-================================================================
+:::chapter 十、 @@ 外部语言执行
+:::section 语法
+:::code
 * 语法
   @@<扁平类名>(<代码字符串>)
+:::
 
+:::section 脱糖规则
+:::code
 * 脱糖规则
   @@py_py(code)  →  py_py().__exec__(code)
   （目标类实现了 __asm__ 时例外，改为编译期内联，见下文）
+:::
 
+:::section 语义
+:::code
 * 语义
   - @@ 后面跟一个已加载的扁平类名（如 py_py）。
   - 该名称按「模块名_类名」约定，语义上等价于 Python 的 py.py。
   - 该类必须实现 __exec__(str code) 方法，或实现 __asm__（编译期内联）。
   - 编译器只做语法糖转换，不解析外部语言语法。
   - 目标类没有 __asm__ 时，脱糖后是普通的类实例化 + 方法调用，走现有 IR。
+:::
 
+:::section 前置条件
+:::code
 * 前置条件
   - 必须先 import 对应模块（如 import py 加载 lib/py.ecl）。
   - 目标类必须实现 __exec__ 或 __asm__，否则检查器报错。
   - 没有 import 就使用 @@X，检查器报错。
+:::
 
+:::section 返回值
+:::code
 * 返回值
   - __exec__ 返回 none：代码直接执行，副作用为输出。
   - @@X(...) 没有可用的返回值，不需要（也不要）再对结果二次调用。
+:::
 
+:::section 示例
+:::code
 * 示例
   import py
   code <- """
@@ -654,7 +834,10 @@ square(5)               # 直接使用，不加前缀
       return a + b
   """
   @@py_py(code)            # 脱糖为 py_py().__exec__(code)
+:::
 
+:::section __asm__ 编译期内联
+:::code
 * __asm__ 编译期内联
   - 类方法 __asm__ 若存在，编译期用解释器执行一次，
     返回的 str 原样嵌入为 func_<类名>__asm__ PROC。
@@ -668,7 +851,10 @@ square(5)               # 直接使用，不加前缀
   - 建议同时实现 __exec__ 和 __asm__：同一个 @@ 调用点解释执行走 __exec__、
     AOT 走 __asm__，两边行为一致（双模式类）。
   - 继承了 __asm__ 的子类不算「有 __asm__」（内联函数按类名生成）。
+:::
 
+:::section func_<类名>__asm__ 的调用约定（EclFunc ABI）
+:::code
 * func_<类名>__asm__ 的调用约定（EclFunc ABI）
   rcx = 结果 Value 指针（16 字节 tag+val），asm 须写入返回值
   rdx = 参数数组（每参数 16 字节 Value），args[0] = @@ 的第一个实参
@@ -676,7 +862,10 @@ square(5)               # 直接使用，不加前缀
   可调用全部 runtime_* EXTERN（后端已统一声明）
   str 参数：args[i]+8 为 UTF-8 指针，tag = 2
   返回 none：tag = 4, val = 0
+:::
 
+:::section 示例（__asm__）
+:::code
 * 示例（__asm__）
   class bf_bf:
       def __exec__(str code) -> none:     # 解释执行走这里（可选但推荐）
@@ -689,22 +878,28 @@ square(5)               # 直接使用，不加前缀
   end
 
   @@bf_bf("anything")       # 编译期生成 func_bf_bf__asm__ 并直接 call
+:::
 
+:::section 扩展性
+:::code
 * 扩展性
   - @@lua_lua(code)、@@js_js(code) 遵循同一规则。
   - 任何模块只要提供实现了 __exec__（或 __asm__）的类，即可被 @@ 调用。
   - 旧的 __exec__ 路径无需 C ABI、DLL 或编译器特殊处理；
     __asm__ 是唯一的编译期特例，要求 AOT 编译。
+:::
 
+:::section 与 dll_import 的区别
+:::code
 * 与 dll_import 的区别
   - dll_import 调用原生 DLL，走 C ABI。
   - @@ 调用 ECL 写的解释器/解析器，纯 ECL 对象和方法。
   - __asm__ 生成的是本模块内的原生函数，既不是 DLL 调用也不是 ECL 调用。
   - 三者可以共存。
+:::
 
-================================================================
-十一、 match-case
-================================================================
+:::chapter 十一、 match-case
+:::code
 match expr:
     case pattern1:
         # 代码
@@ -714,47 +909,65 @@ match expr:
     case _:
         # 默认分支
 end
+:::
 
+:::section 前置声明
+:::code
 * 前置声明
   - 默认不 fallthrough。
   - 在程序任意位置声明 define const FALLTHROUGH 后，
     整个程序的所有 match 默认 fallthrough。
+:::
 
+:::section 匹配规则 (默认模式)
+:::code
 * 匹配规则 (默认模式)
   - expr 只求值一次，所有 case 比较同一个值。
   - expr 必须是变量或简单左值，case 体内通过该变量引用匹配值。
   - 从上到下，第一个匹配的 case 执行，执行完退出 match。
   - 没有匹配且没有 _ 时，什么都不做，不抛异常。
   - _ 只能出现一次，建议放最后；_ 之后的 case 不可达，检查器警告。
+:::
 
+:::section 匹配规则 (fallthrough 模式)
+:::code
 * 匹配规则 (fallthrough 模式)
   - 声明 define const FALLTHROUGH 后生效。
   - 找到第一个匹配的 case，从那里开始执行。
   - 之后每个 case 的 body 都执行，不管模式是否匹配。
   - 直到 match 末尾或遇到 break。
   - 没有匹配且没有 _ 时，什么都不执行。
+:::
 
+:::section 跳转语句
+:::code
 * 跳转语句
   - break 在 match 内表示跳出当前 match，始终合法。
   - continue 在 match 内是错误（match 不是循环）。
+:::
 
+:::section 模式
+:::code
 * 模式
   - 字面量: case 1: / case "abc": / case True: / case none: / case null:
   - 类型: case int: / case str: / case Point: / case any:
   - 多值: case 1, 2, 3: （只允许字面量，不允许混合类型模式）
   - 通配: case _:
   - 守卫: case int if cond:
+:::
 
+:::section 约束
+:::code
 * 约束
   - 不支持变量绑定，case int n: 是语法错误。
   - case 后只能跟字面量/类型/`_`/多值，不能跟任意表达式。
   - 多值模式里不能混类型模式和字面量模式。
   - FALLTHROUGH 不能作为值使用（不能赋值/打印/参与运算）。
   - 类解构、列表/字典解构不支持。
+:::
 
-================================================================
-十二、 with (上下文管理)
-================================================================
+:::chapter 十二、 with (上下文管理)
+:::code
 with expr:
     # 代码
 end
@@ -766,7 +979,10 @@ end
 with a as x, b as y:
     # 等价于嵌套 with
 end
+:::
 
+:::section 语义
+:::code
 * 语义
   - 进入 with 块时调用 expr.__enter__()。
   - 如果有 as name，__enter__() 的返回值绑定到 name。
@@ -776,18 +992,24 @@ end
   - __leave__ 返回 true 表示吞掉异常，false 表示继续传播。
   - 没有 __enter__ 或 __leave__ 时抛 TypeError。
   - 多个资源等价于嵌套 with，先进入后离开（LIFO）。
+:::
 
+:::section 示例
+:::code
 * 示例
 with File("a.txt") as f:
     print(f.read())
 end
+:::
 
-================================================================
-十三、 using (成员引入)
-================================================================
+:::chapter 十三、 using (成员引入)
+:::code
 using obj
     # 从这一行开始，到当前块结束，obj 的成员可以被直接访问
+:::
 
+:::section 语义
+:::code
 * 语义
   - using obj 后，obj 的成员（属性/方法）可以直接用名字访问，
     不需要 obj. 前缀。
@@ -798,7 +1020,10 @@ using obj
   - 写操作: xx <- 1 等价于 obj.xx <- 1。
   - using 的对象必须是实例或类；否则运行时抛 TypeError。
   - 同一个块内重复 using 同一对象，检查器警告。
+:::
 
+:::section 示例
+:::code
 * 示例
 class a(b, c):
     def __init__():
@@ -810,15 +1035,19 @@ class a(b, c):
         xx()        # 等价于 c.xx()
     end
 end
+:::
 
+:::section 约束
+:::code
 * 约束
   - using 不能跨函数。
   - using 引入的成员在块结束后失效。
   - using 的对象表达式只求值一次。
+:::
 
-================================================================
-十四、 解包 (* 和 **)
-================================================================
+:::chapter 十四、 解包 (* 和 **)
+:::section 调用时解包
+:::code
 1. 调用时解包
   f(*args)                  args 是 list/tuple，展开为位置参数
   f(**kwargs)               kwargs 是 dict，展开为关键字参数
@@ -828,7 +1057,10 @@ end
   - **expr 要求 expr 是 dict，键必须是 str。
   - 展开后和显式参数/关键字冲突时抛 TypeError。
   - **kwargs 必须在参数列表最后。
+:::
 
+:::section 函数定义时收集
+:::code
 2. 函数定义时收集
   def f(int a, *args, int key = 1, **kwargs) -> none:
   end
@@ -836,7 +1068,10 @@ end
   - *args 收集多余位置参数为 list。
   - **kwargs 收集多余关键字参数为 dict。
   - *args 之后、**kwargs 之前的参数必须是关键字参数。
+:::
 
+:::section 字面量解包
+:::code
 3. 字面量解包
   a <- [1, 2, *other]        list 展开
   b <- {**d1, **d2, "k": 1}  dict 展开，后面的键覆盖前面的
@@ -845,7 +1080,10 @@ end
   - * 只能出现在 list/tuple 里，** 只能出现在 dict 里。
   - *expr 要求 expr 是 list 或 tuple。
   - **expr 要求 expr 是 dict，键必须是 str。
+:::
 
+:::section 赋值解包
+:::code
 4. 赋值解包
   a, *rest <- [1, 2, 3, 4]   a=1, rest=[2, 3, 4]
   a, b, *rest <- [1, 2, 3]   a=1, b=2, rest=[3]
@@ -857,21 +1095,28 @@ end
   - *name 收集中间剩余元素为 list；没有剩余时为空 list。
   - 元素数量不足时抛 ValueError。
   - a, *rest <- ... 里的 *rest 不能和 a 重名。
+:::
 
+:::section 约束
+:::code
 5. 约束
   - 解包的对象类型不匹配时抛 TypeError。
   - ** 的键不是 str 时抛 TypeError。
   - 赋值解包里 *name 只能出现一次。
+:::
 
-================================================================
-十五、 内置函数
-================================================================
+:::chapter 十五、 内置函数
+:::section 输入输出
+:::code
 1. 输入输出
   print(*args) -> none        打印参数，空格分隔，换行
   write(*args) -> none        打印参数，不换行
   input(str prompt = "") -> str   读一行
   eprint(*args) -> none       输出到 stderr
+:::
 
+:::section 类型转换
+:::code
 2. 类型转换
   int(any) -> int             转整数
   float(any) -> float         转 64 位浮点
@@ -881,7 +1126,10 @@ end
   bi(any) -> bi               转 BigInt
   type(any) -> str            返回类型名
   code(str) -> code           字符串转代码对象
+:::
 
+:::section 容器与序列
+:::code
 3. 容器与序列
   len(any) -> int             长度 (str/list/dict/tuple)
   range(int stop) -> list
@@ -903,7 +1151,10 @@ end
                               ⚠ 不要用于 struct 以外的类型：str/list/dict 会
                               返回"长度"而非字节数（量纲不同），int/i64/i32 等
                               标量会抛 TypeError: xxx 没有大小。请勿在 struct 外使用。
+:::
 
+:::section 数学
+:::code
 4. 数学
   abs(int/float/double) -> 同类型
   max(*args) -> any
@@ -916,7 +1167,10 @@ end
   round(float/double, int digits = 0) -> float/double
   random() -> float
   random(int n) -> int
+:::
 
+:::section 字符串
+:::code
 5. 字符串
   str.upper() -> str
   str.lower() -> str
@@ -926,7 +1180,10 @@ end
   str.find(str sub) -> int
   str.replace(str old, str new) -> str
   str.format(*args) -> str     (可选)
+:::
 
+:::section 内存与资源
+:::code
 6. 内存与资源
   new_buffer(int n) -> buffer 新建 n 字节缓冲区
   &expr -> int                取地址：支持 buffer / struct / str
@@ -938,24 +1195,33 @@ end
                               元素/属性），并把变量槽置为 null；
                               对 null 再 free 是 no-op
   clone(any) -> any           深拷贝 (可选；`a <- b` 本身就是深拷贝)
+:::
 
+:::section 异常
+:::code
 7. 异常
   Exception(str msg = "")
   ValueError / TypeError / IndexError / KeyError / ZeroDivisionError /
   RuntimeError / NameError / DllNotFoundError / StopIteration
+:::
 
+:::section 代码对象
+:::code
 8. 代码对象
   code(str) -> code
   code.run() -> none
+:::
 
+:::section 其他
+:::code
 9. 其他
   id(any) -> int              对象身份 (可选)
   hash(any) -> int            哈希值 (可选)
   exit(int code = 0) -> never 退出程序
+:::
 
-================================================================
-十六、 struct (结构体)
-================================================================
+:::chapter 十六、 struct (结构体)
+:::code
 struct POINT:
     i32 x
     i32 y
@@ -967,58 +1233,82 @@ struct RECT:
     i32 right
     i32 bottom
 end
+:::
 
+:::section 语义
+:::code
 * 语义
   - struct 是值类型，字段按声明顺序布局，对齐规则同 C。
   - 字段类型: bool / i32 / i64 / int / float / double / str / cstr / wstr / ptr / 嵌套 struct。
   - 在 ECL 里用 dict 表示: {"x": 0, "y": 0}。
   - struct 实例可作为普通变量类型使用，也可作为 dll_import 的函数签名类型。
+:::
 
+:::section 构造与字段访问
+:::code
 * 构造与字段访问
   - 构造: pt <- POINT()        （生成对应布局的实例）
   - 读字段: pt.x
   - 写字段: pt.x <- 10
   - 类型判断: pt is POINT 为真；pt is not PAIR / pt is not int 为真。
   - struct 名可以进入泛型白名单: def T[IV, int] value_of(T x)。
+:::
 
+:::section sizeof
+:::code
 * sizeof
   - sizeof(POINT) 返回 struct 布局的字节大小（含对齐），如 sizeof(POINT) == 8。
   - sizeof 只对 struct 保证语义；对 str/list/dict 返回的是"长度"（量纲不同），
     对 int/float/i64/i32 等标量抛 TypeError: xxx 没有大小。请勿在 struct 外使用。
+:::
 
+:::section 布局
+:::code
 * 布局
   - bool / i32 → 4 字节
   - i64 / int / str / cstr / wstr / ptr / double → 8 字节
   - float → 4 字节
   - 嵌套 struct 按内层大小对齐
+:::
 
+:::section 约束
+:::code
 * 约束
   - struct 不参与 --target dll 导出（导出函数只接受 C ABI 标量类型）。
   - struct 实例在 ECL 里以 dict 形式承载，但 sizeof / is 按类型名语义处理。
+:::
 
-================================================================
-十七、 dll_import (动态链接库)
-================================================================
+:::chapter 十七、 dll_import (动态链接库)
+:::code
 dll_import "user32.dll":
     def MessageBoxW(int hwnd, str text, str caption, int flags) -> int
     def GetCursorPos(ptr POINT point) -> int
     def GetWindowRect(int hwnd, out RECT rect) -> int
 end
+:::
 
+:::section 语义
+:::code
 * 语义
   - dll_import 在运行时 LoadLibrary 加载 DLL。
   - 块里的 def 声明函数签名，没有函数体。
   - 函数名进入当前作用域，可直接调用或用 using 引入。
   - 同一个 DLL 可以多次 dll_import，追加函数声明。
   - 路径可以是相对/绝对路径，或系统 DLL 名。
+:::
 
+:::section 参数修饰
+:::code
 * 参数修饰
   - 默认: 按值传（标量走寄存器，结构体走隐藏指针）。
   - ptr: 传指针，调用前后都同步。
   - in: 传指针，调用前写，调用后不读。
   - out: 传指针，调用前不写，调用后读。
   - 结构体参数默认按值传；Win32 API 大多要 ptr / in / out。
+:::
 
+:::section 类型映射
+:::code
 * 类型映射
   - bool → BOOL (4 字节)
   - i32 → int32_t / LONG (4 字节)
@@ -1030,30 +1320,45 @@ end
   - cstr → char* (UTF-8 直接传)
   - ptr → void*
   - none 返回 → void
+:::
 
+:::section 错误
+:::code
 * 错误
   - DLL 找不到 → DllNotFoundError
   - 函数找不到 → AttributeError
   - 调用失败 → OSError
+:::
 
+:::section 安全
+:::code
 * 安全
   - REPL 默认允许 dll_import，可用 --no-dll 禁用。
   - AOT 编译时 dll_import 不影响链接，运行时解析。
+:::
 
-================================================================
-十八、 编译目标 (target)
-================================================================
+:::chapter 十八、 编译目标 (target)
+:::code
 python main.py compile test.ecl --target asm    # 生成 .asm
 python main.py compile test.ecl --target exe    # 生成 .exe
 python main.py compile test.ecl --target dll    # 生成 .dll
+:::
 
+:::section --target asm
+:::code
 * --target asm
   - 只生成 .asm，不汇编、不链接。
+:::
 
+:::section --target exe
+:::code
 * --target exe
   - 生成独立可执行文件，无 CRT，/ENTRY:startup。
   - main 是入口，`startup` 调 `main` 后 `ExitProcess`。
+:::
 
+:::section --target dll
+:::code
 * --target dll
   - 只导出 public def 的顶层函数。
   - 导出函数的参数/返回值必须是 C ABI 类型：
@@ -1066,13 +1371,19 @@ python main.py compile test.ecl --target dll    # 生成 .dll
   - 无 CRT，/DLL /NOENTRY /NODEFAULTLIB。
   - 导出函数名不能重载（C ABI 没有重载）。
   - 导出函数名不能和 dll_import 声明的函数名冲突。
+:::
 
+:::section 宿主调用示例 (C)
+:::code
 * 宿主调用示例 (C)
   HMODULE h = LoadLibraryA("test.dll");
   int64_t (*add)(int64_t, int64_t) =
       (int64_t (*)(int64_t, int64_t))GetProcAddress(h, "add");
   printf("%lld\n", add(1, 2));
+:::
 
+:::section 导出类型映射
+:::code
 * 导出类型映射
   - int → int64_t
   - i64 → int64_t
@@ -1084,10 +1395,11 @@ python main.py compile test.ecl --target dll    # 生成 .dll
   - cstr → char*
   - ptr → void*
   - none → void
+:::
 
-================================================================
-十九、 特殊说明
-================================================================
+:::chapter 十九、 特殊说明
+:::section 特殊说明条目
+:::code
 1. 分号忽略: 末尾的分号会被忽略，中间的分号会被当作换行，多个分号按一个计算。
 2. 注释规范:
    - 单行注释: #
@@ -1139,7 +1451,10 @@ python main.py compile test.ecl --target dll    # 生成 .dll
       「类存在且实现 __exec__ 或 __asm__」。
     - import 扁平命名约定与 @@ 一致：模块成员以「模块名_成员名」暴露，
       不使用点号访问。
+:::
 
+:::section 运行时错误定位（行号 / 列号）
+:::code
 15. 运行时错误定位（行号 / 列号）:
     - 未捕获的运行时错误会带出错位置：
         解释器: 运行时错误: [行 2, 列 8] IndexError: list index out of range
@@ -1162,20 +1477,29 @@ python main.py compile test.ecl --target dll    # 生成 .dll
       .eclc 缓存会把 release 记进 header flags（bit1），debug/release
       缓存不会互相混用。
     - 退出码：解释器 run 遇到运行时错误退出码为 1，和 AOT 程序崩溃一致。
+:::
 
+:::section 固定长度 list 初始化数量校验
+:::code
 16. 固定长度 list 初始化数量校验:
     - list[N] int 声明固定长度 N，初始化时元素数量必须等于 N。
     - 数量不符 → 运行时 ValueError:
         固定长度 list 需要 N 个元素，得到 M 个
     - list[int][N] 这种「类型在前、长度在后」的写法不存在。
+:::
 
+:::section 块结构与缩进
+:::code
 17. 块结构与缩进:
     - 块由 end 显式闭合；end 与块首行对齐，不缩进。
     - 缩进仅用于可读性，不参与语法解析；tab/space 混用不报错。
     - 推荐空格缩进（4 个），但不强制。
     - 推论: 代码可以压成一行（缩进可删、end 可贴行尾），
       分号中间当换行、末尾忽略。代码生成器不需要维护缩进层级。
+:::
 
+:::section 数字字面量标记与隐式乘法
+:::code
 18. 数字字面量标记与隐式乘法:
     - \ 是数字字面量的标记字符：\x (十六进制) \b (二进制) \o (八进制)
       \e (科学计数法) \d (double)。
@@ -1183,7 +1507,10 @@ python main.py compile test.ecl --target dll    # 生成 .dll
     - e/d/x 单独出现是标识符（2e10 → 2 * e10，2d → 2 * d）。
     - 旧写法 0xFF / 0b101 / 0o111 / 2e10 / 3.14d 不再有效或语义变更。
     - 字符串里的 \ 仍是转义字符（\n \t \\ \" 等），和数字上下文分开。
+:::
 
+:::section 内存模型 / free / 深拷贝
+:::code
 19. 内存模型 / free / 深拷贝:
     - `a <- b` 是深拷贝：变量独占一份数据，之后修改 `b` 不影响 `a`。
     - 容器元素/实例属性在插入时同样深拷贝；没有 CoW，没有引用计数，没有自动 GC。
@@ -1192,3 +1519,4 @@ python main.py compile test.ecl --target dll    # 生成 .dll
     - `free(a)` 只释放 `a` 的副本，不影响通过 `b <- a` 拷贝出来的 `b`；
       对已经为 `null` 的变量再 `free` 是 no-op。
     - 生命周期由程序员显式 `free` 管理，或由进程退出统一回收。
+:::

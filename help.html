@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECL 0.2.3 语法库</title>
+<style>
+:root {
+  --bg:#fff; --fg:#1a1a1a; --muted:#6b7280; --border:#e5e7eb;
+  --accent:#2563eb; --code-bg:#f6f8fa; --new-bg:#fef3c7; --new-fg:#92400e;
+}
+* { box-sizing:border-box; }
+body {
+  margin:0; font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--fg); background:var(--bg); line-height:1.65; font-size:15px;
+}
+.hero {
+  padding:36px 32px 24px; border-bottom:1px solid var(--border);
+  background:linear-gradient(135deg,#f8fafc,#eef2ff);
+}
+.hero h1 { margin:0; font-size:28px; }
+.hero .tagline { margin:6px 0 0; color:var(--muted); }
+.hero .sub { margin:2px 0 0; font-size:13px; color:var(--muted); }
+.layout { display:flex; max-width:1400px; margin:0 auto; }
+nav.sidebar {
+  width:240px; flex:none; padding:18px 10px; position:sticky; top:0;
+  align-self:flex-start; max-height:100vh; overflow-y:auto;
+  border-right:1px solid var(--border);
+}
+nav.sidebar a {
+  display:block; padding:4px 8px; color:var(--fg); text-decoration:none;
+  font-size:13px; border-radius:4px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis;
+}
+nav.sidebar a:hover { background:var(--code-bg); color:var(--accent); }
+main { flex:1; padding:20px 32px 80px; min-width:0; }
+.topbar {
+  position:sticky; top:0; background:rgba(255,255,255,.92);
+  backdrop-filter:blur(6px); padding:10px 0; z-index:10;
+  border-bottom:1px solid var(--border); margin-bottom:14px;
+}
+#search {
+  width:100%; padding:8px 12px; font-size:14px; border:1px solid var(--border);
+  border-radius:6px; outline:none;
+}
+#search:focus { border-color:var(--accent); }
+h2 {
+  margin:36px 0 10px; padding-top:14px; border-top:2px solid var(--border);
+  font-size:21px; scroll-margin-top:60px;
+}
+h2:first-of-type { border-top:none; margin-top:8px; }
+h3 { margin:20px 0 8px; font-size:16px; color:#111827; }
+pre {
+  background:var(--code-bg); border:1px solid var(--border); border-radius:6px;
+  padding:12px 14px; overflow-x:auto; font-size:13px; line-height:1.55;
+  font-family:"Cascadia Code","Consolas","SFMono-Regular",monospace;
+}
+p { margin:8px 0; }
+ul.list { margin:6px 0; padding-left:20px; }
+ul.list li { margin:2px 0; font-size:14px; }
+.new {
+  background:var(--new-bg); color:var(--new-fg); font-size:11px; font-weight:600;
+  padding:1px 6px; border-radius:4px; margin-left:4px; vertical-align:middle;
+}
+.hidden { display:none !important; }
+footer {
+  margin-top:60px; padding-top:16px; border-top:1px solid var(--border);
+  color:var(--muted); font-size:12px;
+}
+@media (max-width:860px) {
+  nav.sidebar { display:none; }
+  main { padding:16px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="sidebar">
+<a href="#ch1">一、 变量定义</a>
+<a href="#ch2">二、 基础类型</a>
+<a href="#ch3">三、 字面量</a>
+<a href="#ch4">四、 控制流</a>
+<a href="#ch5">五、 函数</a>
+<a href="#ch6">六、 面向对象 (类)</a>
+<a href="#ch7">七、 魔法方法 (Magic Methods)</a>
+<a href="#ch8">八、 异常处理</a>
+<a href="#ch9">九、 导入模块 (Import)</a>
+<a href="#ch10">十、 @@ 外部语言执行</a>
+<a href="#ch11">十一、 match-case</a>
+<a href="#ch12">十二、 with (上下文管理)</a>
+<a href="#ch13">十三、 using (成员引入)</a>
+<a href="#ch14">十四、 解包 (* 和 **)</a>
+<a href="#ch15">十五、 内置函数</a>
+<a href="#ch16">十六、 struct (结构体)</a>
+<a href="#ch17">十七、 dll_import (动态链接库)</a>
+<a href="#ch18">十八、 编译目标 (target)</a>
+<a href="#ch19">十九、 特殊说明</a>
+</nav>
+<main>
+<div class="topbar">
+  <input id="search" type="search" placeholder="搜索章节 / 小节 / 关键字…">
+</div>
+<header class="hero"><h1>ECL 0.2.3</h1><p class="tagline">Easy Control Language · 简单，兼容，极致</p><p class="sub">完整语法库</p></header><h2 id="ch1">一、 变量定义</h2><h3>变量定义</h3><pre><code>- a &lt;- 7                 (自动推断类型)
+- int x &lt;- 9             (显式声明类型)
+- int x &lt;- double b &lt;- 9 (链式声明, 自动类型转换)
+- a &lt;-&gt; b                (交换变量 a 和 b)
+- define any x           (仅声明，赋值为 null)
+- ref a &lt;- b             (已移除: ECL 0.1.0 新内存模型起，静态检查报错
+                          「ref 已移除」；请直接用 a &lt;- b 做深拷贝)
+- const MAX &lt;- 999       (常量声明, 修改会抛出 ConstChangingError)</code></pre><h2 id="ch2">二、 基础类型</h2><h3>标量型</h3><pre><code>  - int:     整数 (任意精度)
+  - i64:     64位整数 (固定宽度, 溢出回绕)
+  - i32:     32位整数 (Win32 结构体用, 固定 32 位, 溢出回绕)
+  - float:   64位双精度浮点数 (默认)
+  - double:  128位高精度浮点数
+  - bool:    True/False (或 true/false)</code></pre><h3>复合型</h3><pre><code>  - list:    动态数组, 支持 list[int] 或 list[N] int 固定长度
+             · list[int]     只声明元素类型
+             · list[N] int   固定长度 N（长度在前、类型在后）
+             · 注意: list[int][N] 这种"类型在前、长度在后"的写法不存在
+             · 固定长度 list 初始化时元素数量必须等于 N，
+               否则运行时 ValueError: 固定长度 list 需要 N 个元素，得到 M 个
+  - dict:    有序哈希字典
+  - tuple:   不可变序列
+  - code:    代码字符串, 可以用 run() 运行；
+             也可作为 @@X(code) 的输入，交给外部语言解析器
+  - struct:  结构体 (声明内存布局；可作为普通变量类型，也用于 dll_import 签名)
+  - buffer:  裸字节缓冲区，new_buffer(n) 创建，支持下标读写
+  - generator: 生成器 (函数体含 yield 时调用返回的实例)</code></pre><h3>下标访问 (list / dict / tuple / str / buffer 一致)</h3><pre><code>  - list[i] / tuple[i] / str[i] / buffer[i] 越界 → IndexError
+  - dict[k] 缺 key → KeyError（消息里带那个 key）
+  - 对不可下标的对象取下标 / 下标赋值 → TypeError
+  - 下标可以是 int / i64 / i32 / bool；负下标从末尾数
+  - 下标赋值 l[i] &lt;- v 越界同样是 IndexError</code></pre><h3>特殊类型</h3><pre><code>  - str:     字符串, 长度任意
+  - cstr:    C 风格字符串 (char*, dll_import 用)
+  - ptr:     裸指针 (void*, dll_import 用)
+  - wstr:    宽字符串 (w"...")
+  - none:    显式空值 (唯一可作为右值/返回值的空值)；大写 None 等价
+  - null:    空指针 (释放内存或未初始化后的状态)
+  - unknown: 未定义就使用变量时得到的特殊值
+  - any:     任意类型</code></pre><h3>修饰符</h3><pre><code>  - public/private: 属性可见性 / DLL 导出可见性
+  - const:          常量修饰</code></pre><h3>精度说明</h3><pre><code>  - float:  64 位双精度 (IEEE 754 binary64)
+  - double: 128 位高精度 (IEEE 754 binary128)
+  - int 是任意精度，没有固定字节大小；i64/i32 是定长，溢出回绕</code></pre><h2 id="ch3">三、 字面量</h2><h3>数字</h3><pre><code># 数字
+a &lt;- 42             # 十进制
+b &lt;- -7             # 负数
+c &lt;- 0\b1010        # 二进制 (10)
+d &lt;- 0\o755         # 八进制 (493)
+e &lt;- 0\xFF          # 十六进制 (255)
+f &lt;- 1_000_000      # 下划线分隔 (1000000)</code></pre><h3>浮点数</h3><pre><code># 浮点数
+pi &lt;- 3.14159       # 默认 float (64位)
+pi_d &lt;- 3.14159\d   # 后缀 \d 代表 double (128位)
+large &lt;- 1.5\e10    # 科学计数法 (float)
+small &lt;- 2\e-3      # 2 × 10^-3</code></pre><h3>字符串</h3><pre><code># 字符串
+s1 &lt;- "Hello"
+s2 &lt;- "你好, $name"  # 插值字符串
+s3 &lt;- "Result: ${1 + 2}" # 表达式插值
+ws &lt;- w"wide"        # 宽字符串</code></pre><h3>代码对象</h3><pre><code># 代码对象
+c &lt;- `int x &lt;- 42`  # 反引号定义代码块
+c.run()             # 运行代码块</code></pre><h3>list / dict / tuple</h3><pre><code># list / dict / tuple
+l &lt;- [1, 2, 3]
+d &lt;- {"a": 1, "b": 2}
+t &lt;- (1, 2, 3)</code></pre><h3>固定长度 list</h3><pre><code># 固定长度 list（元素数量必须等于 N）
+fl &lt;- [1, 2, 3, 4, 5]   # 对应 list[5] int，少/多一个都抛 ValueError</code></pre><h3>隐式乘法（数字在前）</h3><pre><code># 隐式乘法（数字在前）
+2x                  # 2 * x
+2e10                # 2 * e10（e 是标识符）
+2d                  # 2 * d（d 是标识符）
+2x2                 # 2 * x2（标识符最长匹配）</code></pre><h3>数字字面量标记（统一用 \）</h3><pre><code>* 数字字面量标记（统一用 \）
+  - 十六进制: 0\xFF
+  - 二进制:   0\b101
+  - 八进制:   0\o111
+  - 科学计数: 2\e10、2\e-3、2\e+10
+  - double:   3.14\d、2\d
+  - 反斜杠是字面量标记，不是转义字符（在数字上下文里）
+  - \x/\b/\o/\e/\d 后必须跟合法内容，否则词法错误
+  - 数字上下文里 \ 只接受这五个标记字符，其他报词法错误
+  - 旧写法 0xFF / 0b101 / 0o111 不再有效（报词法错误，提示用 0\xFF 等）
+  - 2e10 解析为 2 * e10（e 是标识符，隐式乘）
+  - 3.14d 解析为 3.14 * d（d 是标识符）</code></pre><h3>隐式乘法（数字在前）</h3><pre><code>* 隐式乘法（数字在前）
+  - &lt;数字字面量&gt;&lt;标识符&gt; → &lt;数字&gt; * &lt;标识符&gt;
+  - 标识符按最长匹配：2x2 → 2 * x2（x2 是变量名）
+  - 数字必须在前面；x2 是变量名，不是 x * 2
+  - 不触发: 0x/0b/0o 前缀、科学计数法 2e10（这里 e 是标识符）、数字后跟 ( 或 [
+  - 2f(x) → 2 * f(x)（标识符后跟 ( 时，标识符是函数名）</code></pre><h3>转义字符 \</h3><pre><code>* 转义字符 \
+  - 字符串里: \n \t \\ \" 等转义
+  - 数字字面量里: \x (十六进制) \b (二进制) \o (八进制)
+                  \e (科学计数法) \d (double)
+  - 数字上下文里 \ 只接受这五个标记字符，其他报词法错误
+  - 效果: 把标识符字符转义成"字面量标记"，不再被当作变量名
+    0\xFF  → 十六进制 255（\x 是标记，不是变量 x）
+    2e10   → 2 * e10（e 是标识符，隐式乘）
+    2\e10  → 2 × 10^10（\e 是标记）</code></pre><h2 id="ch4">四、 控制流</h2><h3>条件分支</h3><pre><code>1. 条件分支
+if bool:
+    # 代码
+elif bool:
+    # 代码
+else:
+    # 代码
+end</code></pre><h3>循环结构</h3><pre><code>2. 循环结构
+for i in Iterable:  # 遍历容器
+    # 代码
+end
+
+for i in 1..10:     # 遍历 1 到 9 (不包含 10)
+    # 代码
+end
+
+for i in 1..10+2:   # 遍历 1 到 9, 步长 2
+    # 代码
+end
+
+for i in 1..=10:    # 遍历 1 到 10 (包含 10)
+    # 代码
+end
+
+for 10:             # 循环 10 次
+    # 代码
+end
+
+while bool:
+    # 代码
+end</code></pre><h3>跳转语句</h3><pre><code>3. 跳转语句
+- continue: 跳过当前循环剩余部分，进入下一轮。
+- break:    跳出最近一层循环（match 内的 break 见第十一节）。
+- goto + label: 跳转到指定标签 (不能跨越函数)。</code></pre><h3>类型判断 is / is not</h3><pre><code>4. 类型判断 is / is not
+if x is int:
+    # x 是 int
+end
+
+if x is not MyErr:
+    # x 不是 MyErr 及其子类
+end
+
+- 语义等同 isinstance，跟 Python 的 `a is b`（同一对象）无关。
+- 右边只能是类型名或类名:
+    int / i64 / i32 / float / double / str / cstr / ptr / bool /
+    list / dict / tuple / code / function / buffer / wstr /
+    none / null / any / unknown / struct 名 / 自定义类名 /
+    内建异常名 (Exception、ValueError 等)。
+- 类匹配沿继承链：子类实例 is 基类 为真；兄弟类/无关类为假。
+- struct 实例按类型名匹配：pt is POINT 为真，pt is PAIR 为假。
+- 异常实例同样按类链判断:
+    raise MyErr("x") 之后，e is MyErr / e is Exception 都为真。
+- 和 except 的关键区别: `is Exception` 没有「匹配一切」的免费通道，
+  普通类实例 r is Exception 为 false。
+- 优先级和 == / != 同级，可以连着写：a is int and b is str。
+- AOT 与解释器一致（同上，走 is_type 指令）。
+- 注意 is 是关键字，不能再当变量名。</code></pre><h3>逻辑运算符 and / or</h3><pre><code>5. 逻辑运算符 and / or
+- and / or 不短路：两侧表达式都会先求值，再决定结果。
+- 例如：false and f() 仍会执行 f()；true or f() 仍会执行 f()。
+- 需要短路行为时，请改用 if 判断。</code></pre><h2 id="ch5">五、 函数</h2><h3>多行函数</h3><pre><code>1. 多行函数
+def function(int a, str *args, int key=1, **kw) -&gt; int:
+    return a + key
+end</code></pre><h3>单行函数</h3><pre><code>2. 单行函数 (自动 return 表达式)
+f(x) -&gt; int &lt;- x + 1</code></pre><h3>return 规则</h3><pre><code>3. return 规则
+- return 无值      → 返回 none
+- return none      → 返回 none
+- return null      → 错误 (null 不能作为返回值)
+- return unknown   → 错误 (unknown 不能作为返回值)
+- 函数末尾无 return → 返回 none</code></pre><h3>默认参数</h3><pre><code>4. 默认参数
+- 默认值可以是任意表达式，在**定义处求值一次**（和 Python 一样）：
+    g &lt;- 10
+    def f(int a, int b = g + 1, str tag = "x", any cause = none):
+        return a + b
+    end
+    g &lt;- 99
+    f(1)          # b 仍然是 11（默认值只在 def 执行时算过一次）
+- 默认值支持字面量、`none`/`null`、表达式、函数调用等；
+  大写 `None` 等价于 `none`（大小写混用不报错）。
+- 带默认参数的函数不做 int 特化（保证少传参数时默认值生效）。</code></pre><h3>作用域访问</h3><pre><code>5. 作用域访问
+x &lt;- 9
+def f(x):
+    print(global.x) # 访问全局变量
+    global.x &lt;- 10  # 修改全局变量
+    print(x)        # 访问局部参数
+    x &lt;- 10         # 修改局部变量
+
+    def inner():
+        last.x &lt;- 20 # 访问上层(闭包)变量
+    end
+    inner()
+end</code></pre><h3>函数重载</h3><pre><code>6. 函数重载
+同名函数，如果参数类型不同，不会覆盖，而是重载。</code></pre><h3>有限泛型（Finite Generics）</h3><pre><code>7. 有限泛型（Finite Generics）
+def T[int, float] max2(T a, T b) -&gt; T:
+    if a &gt; b:
+        return a
+    end
+    return b
+end
+
+print(max2(3, 7))        # 自动特化成 max2__int
+print(max2(2.5, 1.5))    # 自动特化成 max2__float</code></pre><h3>语法</h3><pre><code>* 语法
+  - def 后面先写占位符名字 T，再写方括号白名单 [int, float]，然后才是函数名。
+  - T[...] 是封闭白名单：T 只能取列出的具体类型，域有限、可枚举。
+  - 白名单只能是具体类型：
+    int / i64 / float / double / str / bool / 类名 / struct 名。
+    any / unknown / none / null 和占位符自己不能进白名单。
+  - 参数、返回值和函数体里的局部变量都可以用 T：
+        def T[int, float] sum3(T a, T b, T c) -&gt; T:
+            T tmp &lt;- a + b
+            return tmp + c
+        end
+  - 函数体里可以写 `x is T`，特化时替换成具体类型。</code></pre><h3>特化规则</h3><pre><code>* 特化规则
+  - 调用时按实参类型决定 T，生成 f__int / f__float 这样的**普通函数**，
+    同一个特化只生成一次，之后复用。
+  - int 和 float 混着传（例如 max2(4, 2.5)）按 float 特化，int 实参先转 float。
+  - 同一个 T 的所有实参必须是同一种具体类型（int + float 除外）：
+    max2(1, "a") 是编译错误。
+  - T 不能是 any / unknown：类型推不出来时编译器直接报错，不做隐式转换。
+    负例: 传 any 实参 → 「泛型函数 'max2' 不接受 any 类型，请使用具体的类型」
+  - 实参类型必须可推断（字面量、带类型的变量、已知返回值的调用、类构造等）；
+    推不出来时请先赋给带类型的变量。
+  - 实参类型不在白名单 → 编译错误:
+    「泛型函数 'max2' 不支持类型 'str'（T 允许: int, float）」</code></pre><h3>重载规则</h3><pre><code>* 重载规则
+  - 具体重载优先于泛型：同名普通函数里有精确匹配实参类型的签名时，
+    调用走具体重载；否则走泛型特化。
+    例：max2(int, int) 与 def T[int, float] max2(T a, T b) 共存时，
+        max2(3, 7) 走具体重载，max2(2.5, 1.5) / max2(4, 2.5) 走泛型。
+    注意这里的精确匹配不做数值隐式兼容：int 重载不会抢 float 实参。
+  - 同名泛型可以有多个模板，按白名单和实参类型决议：
+      def T[int, float] h(T a) -&gt; T: ... end
+      def T[str, bool] h(T a) -&gt; T: ... end
+    h(1) 选第一个，h("x") / h(true) 选第二个。
+  - 多个泛型候选都能接受同一次调用时，编译错误（重载决议歧义）：
+      Overload resolution is ambiguous for generic function 'amb':
+      argument types (int) match generic candidates T[int, float] and T[int, str]
+  - 白名单外的实参类型编译错误（消息是英文）：
+      Generic function 'onlyNum' does not support type 'str'
+      (T allows: int, float)
+  - 传入 any / unknown 类型推不出来的泛型实参编译错误：
+      Generic function 'noAny' does not accept the type 'any';
+      use a concrete type
+  - 同一个 T 的实参类型冲突编译错误：
+      Type mismatch ... (the same T must be the same concrete type)</code></pre><h3>类内泛型方法</h3><pre><code>* 类内泛型方法
+class C:
+    def T[int, float] m(T a) -&gt; T:
+        return a + 1
+    end
+end
+c &lt;- C()
+print(c.m(1))       # 2
+print(c.m(1.5))     # 2.5
+  - 类里的泛型方法按白名单预生成 m__int / m__float 等特化方法。
+  - 调用点按实参类型在编译期改写为对应特化方法。
+  - 支持继承来的泛型方法（按基类链查找模板）。</code></pre><h3>泛型 public 导出</h3><pre><code>* 泛型 public 导出
+public def T[int, float] exp(T a) -&gt; T:
+    return a * 10
+end
+  - 泛型可以加 public；导出的是每个白名单特化：
+    exp__int / exp__float（C ABI）。
+  - 所有特化的参数/返回值都必须能映射成 C ABI 类型。</code></pre><h3>限制</h3><pre><code>* 限制
+  - 泛型函数可以定义在顶层，或作为类方法定义在类里；
+    不能嵌套在普通函数体里。
+  - 泛型自身不支持 *args / **kwargs。
+  - 泛型函数体内部的类型检查放宽（T 具体类型未知），特化后会按具体类型
+    重新编译一遍；所以真正的类型错误由编译期特化那一遍兜底。
+  - 泛型之间可以互相调用（包括递归），特化层级超过 50 层报错。</code></pre><h3>编译器/缓存</h3><pre><code>* 编译器/缓存
+  - 特化发生在编译期（.eclc 里只有 f__int / f__float，没有模板），
+    解释执行和 AOT 走同一份特化结果；AOT 下就是普通裸函数，零装箱。
+  - AOT 与解释器的结果逐字节一致。</code></pre><h3>生成器（yield）</h3><pre><code>8. 生成器（yield）
+def gen() -&gt; generator:
+    yield 1
+    yield 2
+end
+
+g &lt;- gen()          # 返回生成器实例，不执行函数体
+for x in g:         # 迭代：产出 1, 2
+    print(x)
+end</code></pre><h3>生成器语义</h3><pre><code>* 语义
+  - 函数体含 yield → 函数是生成器函数，调用返回生成器实例。
+  - yield expr：挂起当前执行，把 expr 产出给调用方；恢复时从下一行继续。
+  - yield 是表达式：x &lt;- yield 1 把"调用方 send 的值"赋给 x。
+  - 生成器是 Iterable：for x in gen()、list(gen()) 都能用。
+  - 生成器只能迭代一次；耗尽后再迭代得到空（或 StopIteration）。
+  - return 在生成器里：结束生成器（return 无值）。</code></pre><h3>生成器约束</h3><pre><code>* 约束
+  - yield 只能在函数体里（不能在类体/顶层）。
+  - 生成器函数返回类型是 generator，不要显式注解成别的类型。
+  - yield 在 try/finally 里：正常耗尽时 finally 执行；提前丢弃的清理暂不支持。
+  - 暂不支持 g.send(v) / g.throw(exc) / yield from（后续可加）。</code></pre><h3>迭代协议（__iter__ / __next__）</h3><pre><code>9. 迭代协议（__iter__ / __next__）
+def __iter__() -&gt; any:
+    return self        # 生成器/迭代器返回自己
+end
+
+def __next__() -&gt; any:
+    if 还有值:
+        return 下一个值
+    end
+    raise StopIteration
+end</code></pre><h3>迭代协议语义</h3><pre><code>* 语义
+  - for x in obj 先调 obj.__iter__() 拿迭代器，再反复调迭代器的 __next__()。
+  - __iter__ 无输入、返回迭代器（生成器返回 self；容器返回新迭代器）。
+  - __next__ 无输入、返回下一个值；耗尽时抛 StopIteration。
+  - StopIteration 是"结束信号"不是错误，for 会捕获它跳出。
+  - 生成器自动实现 __iter__/__next__，用户不用手写。
+  - 自定义容器手写 __iter__（返回迭代器实例）和迭代器的 __next__。</code></pre><h3>for 的脱糖</h3><pre><code>* for 的脱糖
+  for x in obj: body end
+  →
+  it &lt;- obj.__iter__()
+  while true:
+      try:
+          x &lt;- it.__next__()
+      except StopIteration:
+          break
+      end
+      body
+  end</code></pre><h3>迭代协议约束</h3><pre><code>* 约束
+  - 内建 list/dict/tuple/str/buffer 都实现 __iter__/__next__（内部实现）。
+  - StopIteration 是内建异常名，可被 except 捕获。
+  - 自定义类没有 __iter__ 时，for 抛 TypeError（不可迭代）。</code></pre><h3>装饰器（@something）</h3><pre><code>10. 装饰器（@something）
+@something
+def func():
+    ...
+end</code></pre><h3>装饰器脱糖规则</h3><pre><code>* 脱糖规则
+  @something
+  def func():
+      ...
+  end
+  →
+  def func():
+      ...
+  end
+  func &lt;- something(func)</code></pre><h3>装饰器语义</h3><pre><code>* 语义
+  - 先按普通函数定义 func，再求值 something(func)，
+    并把返回值重新绑定到变量 func；之后调用 func 得到装饰后的结果。
+  - 装饰器在 def 执行时求值一次，不是每次调用 func 时都执行。
+  - 装饰器只接收一个参数：被装饰的函数值。
+  - 支持 @something 和 @something.name 两种写法：
+      @deco        → func &lt;- deco(func)
+      @obj.method  → func &lt;- obj.method(func)
+  - AOT 与解释器语义一致：装饰后的函数名按函数值调用，
+    不能走编译期直接调用原函数的优化。</code></pre><h3>装饰器示例</h3><pre><code>* 示例
+  def trace(fn):
+      def wrapper(*args):
+          print("call")
+          return fn(*args)
+      end
+      return wrapper
+  end
+
+  @trace
+  def add(a, b):
+      return a + b
+  end
+
+  print(add(2, 3))      # 输出 call 然后 5</code></pre><h3>装饰器约束</h3><pre><code>* 约束
+  - 只能装饰函数（def）；不能装饰 class / struct / 变量。
+  - 泛型函数可以装饰：每个白名单特化（如 g__int / g__float）
+    在定义处分别套一次装饰器。
+  - 被装饰的函数不做 int 特化，避免绕过装饰后的函数值。
+  - 类方法上的 @ 装饰暂未支持。</code></pre><h2 id="ch6">六、 面向对象 (类)</h2><pre><code>class a(b, c):
+    # 继承 b 和 c
+
+    def __init__(int x, int y) -&gt; none:
+        self.x &lt;- x
+        self.y &lt;- y
+    end
+
+    def method() -&gt; none:
+        # self 隐式可用，不需要写在参数列表
+        self.value &lt;- 1
+    end
+end</code></pre><h3>self 是隐式的</h3><pre><code>* self 是隐式的
+  - 方法定义里不写 self，self 不占参数位置。
+  - 方法体里直接使用 self，指向当前实例。
+  - 方法调用: obj.method()，不传 self。
+  - 构造: Point(3, 4)，不传 self。</code></pre><h3>继承调用</h3><pre><code>* 继承调用
+  - using b / using c
+  - 在方法体里通过基类名访问基类方法：b.method()</code></pre><h3>属性</h3><pre><code>* 属性
+  - self.attr &lt;- value 设置实例属性。
+  - self.attr 读取实例属性。
+  - 类体里直接声明的变量会成为所有实例的初始属性。</code></pre><h2 id="ch7">七、 魔法方法 (Magic Methods)</h2><h3>算术 / 位运算（双向协议）</h3><pre><code>* 算术 / 位运算（双向协议）
+  a + b    →  a.__add__(b)
+              失败（返回 none 或方法不存在）→ b.__radd__(a)
+              再失败 → TypeError
+  a - b    →  a.__sub__(b)   → 失败回退 b.__rsub__(a)
+  a * b    →  a.__mul__(b)   → 失败回退 b.__rmul__(a)
+  a / b    →  a.__div__(b)   → 失败回退 b.__rdiv__(a)
+  a // b   →  a.__floordiv__(b) → 失败回退 b.__rfloordiv__(a)
+  a % b    →  a.__mod__(b)   → 失败回退 b.__rmod__(a)
+  a ** b   →  a.__pow__(b)   → 失败回退 b.__rpow__(a)
+  -a       →  a.__neg__()       （一元运算无右项）
+  a | b    →  a.__bor__(b)   → 失败回退 b.__rbor__(a)
+  a &amp; b    →  a.__band__(b)  → 失败回退 b.__rband__(a)
+  a ^ b    →  a.__xor__(b)   → 失败回退 b.__rxor__(a)
+  a &lt;&lt; b   →  a.__lshift__(b) → 失败回退 b.__rlshift__(a)
+  a &gt;&gt; b   →  a.__rshift__(b) → 失败回退 b.__rrshift__(a)
+  ~a       →  a.__invert__()    （一元运算无右项）</code></pre><h3>比较运算（Python 风格反向）</h3><pre><code>* 比较运算（Python 风格反向）
+  a == b   →  a.__eq__(b)    → 失败回退 b.__eq__(a)
+  a != b   →  a.__ne__(b)    → 失败回退 b.__ne__(a)
+  a &lt; b    →  a.__lt__(b)    → 失败回退 b.__gt__(a)
+  a &lt;= b   →  a.__le__(b)    → 失败回退 b.__ge__(a)
+  a &gt; b    →  a.__gt__(b)    → 失败回退 b.__lt__(a)
+  a &gt;= b   →  a.__ge__(b)    → 失败回退 b.__le__(a)</code></pre><h3>容器与类型（无右项）</h3><pre><code>* 容器与类型（无右项）
+  a[b]     →  a.__getitem__(b)
+  a(b)     →  a.__call__(b)
+  str(a)   →  a.__str__()</code></pre><h3>迭代协议</h3><pre><code>* 迭代协议
+  for x in a  →  a.__iter__() 然后反复 a.__next__()
+  StopIteration  → 迭代结束信号（不是错误，for 会捕获）</code></pre><h3>上下文管理</h3><pre><code>* 上下文管理
+  with a:  →  a.__enter__() / a.__leave__(exc_type, exc_value)</code></pre><h2 id="ch8">八、 异常处理</h2><pre><code>try:
+    # 可能会报错的代码
+    int x &lt;- 10 / 0
+except ZeroDivisionError:
+    # 捕获到特定错误时执行
+    print("除以零错误！")
+else:
+    # 没有发生错误时执行
+    print("计算成功！")
+finally:
+    # 无论是否报错都执行
+    print("清理工作完成。")
+end</code></pre><h3>raise 的几种写法</h3><pre><code>* raise 的几种写法
+  raise ValueError("boom")      # 内建异常 + 消息
+  raise ValueError              # 只有类型名
+  raise "ValueError: boom"      # 字符串（冒号前是类型名）</code></pre><h3>自定义异常类</h3><pre><code>* 自定义异常类
+  继承内建异常类型的类可以直接 raise，实例的字段会保留：
+  class MyErr(Exception):
+      def __init__(kind, message):
+          self.kind &lt;- kind
+          self.message &lt;- message
+      end
+      def __str__() -&gt; str:
+          return self.kind + ": " + self.message
+      end
+  end
+  try:
+      raise MyErr("TypeError", "boom")
+  except MyErr as e:            # e 就是这个实例
+      print(e.kind, str(e))     # TypeError TypeError: boom
+  end
+  - 匹配规则：`except X` 依次尝试「异常类名」「ECL 基类链」「内建异常基类名」；
+    `except Exception` 兜底匹配一切。
+  - 所以 class MyIOErr(ValueError) 抛出来的实例，能被 except ValueError 接住。
+  - 没匹配到的 except 会把异常继续向外抛（finally 照常执行）。
+  - 自定义异常对象 str() 走类的 __str__（没定义则输出 &lt;类名 object&gt;）。
+  - 方法里可以写 `Exception.__init__(msg)`（等价 Python 的 super().__init__(msg)）：
+    它把文本记在实例上，类没定义 __str__ 时 str(实例) 就用这段文本。</code></pre><h3>下标越界/缺 key/不可下标</h3><pre><code>* 下标越界/缺 key/不可下标（解释器与 AOT 一致）
+  - list/tuple/str/buffer 越界 → IndexError
+  - list 赋值越界     → IndexError
+  - dict 缺 key       → KeyError（消息带 key）
+  - 对不可下标对象取下标 / 下标赋值 → TypeError</code></pre><h3>内建异常</h3><pre><code>* 内建异常
+  Exception / ValueError / TypeError / IndexError / KeyError /
+  ZeroDivisionError / RuntimeError / NameError / AttributeError /
+  ConstChangingError / SyntaxError / DllNotFoundError / OSError /
+  StopIteration</code></pre><h2 id="ch9">九、 导入模块 (Import)</h2><pre><code># 方式一：直接导入 (模块成员以「模块名_成员名」扁平形式暴露)
+import math
+math_square(5)          # math 模块里的 square 函数，扁平名为 math_square
+
+# 方式二：起别名 (别名同样参与扁平拼接)
+import math as m
+m_square(5)             # m 模块里的 square 函数，扁平名为 m_square
+
+# 方式三：从模块导入指定函数
+from math import square
+square(5)               # 直接使用，不加前缀</code></pre><h3>命名规则</h3><pre><code>* 命名规则
+  - 模块内成员以「模块名_成员名」的扁平形式暴露到当前命名空间。
+  - 不使用点号访问（没有 math.square 这种写法）。
+  - 模块内的类同样遵循此规则：lib/py.ecl 里的 class py，
+    导入后以 py_py 的名字可见（模块名 py + 类名 py）。
+  - 命名约定「模块名_成员名」是文档建议，编译器只检查
+    目标名字是否存在。</code></pre><h2 id="ch10">十、 @@ 外部语言执行</h2><h3>语法</h3><pre><code>* 语法
+  @@&lt;扁平类名&gt;(&lt;代码字符串&gt;)</code></pre><h3>脱糖规则</h3><pre><code>* 脱糖规则
+  @@py_py(code)  →  py_py().__exec__(code)
+  （目标类实现了 __asm__ 时例外，改为编译期内联，见下文）</code></pre><h3>语义</h3><pre><code>* 语义
+  - @@ 后面跟一个已加载的扁平类名（如 py_py）。
+  - 该名称按「模块名_类名」约定，语义上等价于 Python 的 py.py。
+  - 该类必须实现 __exec__(str code) 方法，或实现 __asm__（编译期内联）。
+  - 编译器只做语法糖转换，不解析外部语言语法。
+  - 目标类没有 __asm__ 时，脱糖后是普通的类实例化 + 方法调用，走现有 IR。</code></pre><h3>前置条件</h3><pre><code>* 前置条件
+  - 必须先 import 对应模块（如 import py 加载 lib/py.ecl）。
+  - 目标类必须实现 __exec__ 或 __asm__，否则检查器报错。
+  - 没有 import 就使用 @@X，检查器报错。</code></pre><h3>返回值</h3><pre><code>* 返回值
+  - __exec__ 返回 none：代码直接执行，副作用为输出。
+  - @@X(...) 没有可用的返回值，不需要（也不要）再对结果二次调用。</code></pre><h3>示例</h3><pre><code>* 示例
+  import py
+  code &lt;- """
+  def add(a, b):
+      return a + b
+  """
+  @@py_py(code)            # 脱糖为 py_py().__exec__(code)</code></pre><h3>__asm__ 编译期内联</h3><pre><code>* __asm__ 编译期内联
+  - 类方法 __asm__ 若存在，编译期用解释器执行一次，
+    返回的 str 原样嵌入为 func_&lt;类名&gt;__asm__ PROC。
+  - __asm__ 无实例参数，返回值只依赖编译期可用的常量。
+  - __asm__ 在编译期执行一次，其副作用（print 等）在编译时体现。
+  - @@X(args...) 编译期路由：X 有 __asm__ → 直接 call（按 EclFunc ABI）；
+    否则脱糖为 X().__exec__(args...)（旧语义）。
+  - shadow space / 栈帧由 asm 手写者自行负责。
+  - 只有 AOT 编译（--target asm/exe/dll）会内联 __asm__；解释执行时若目标类
+    同时实现了 __exec__，回退到旧脱糖语义，否则报「只有 AOT 编译支持」的编译错误。
+  - 建议同时实现 __exec__ 和 __asm__：同一个 @@ 调用点解释执行走 __exec__、
+    AOT 走 __asm__，两边行为一致（双模式类）。
+  - 继承了 __asm__ 的子类不算「有 __asm__」（内联函数按类名生成）。</code></pre><h3>func_&lt;类名&gt;__asm__ 的调用约定（EclFunc ABI）</h3><pre><code>* func_&lt;类名&gt;__asm__ 的调用约定（EclFunc ABI）
+  rcx = 结果 Value 指针（16 字节 tag+val），asm 须写入返回值
+  rdx = 参数数组（每参数 16 字节 Value），args[0] = @@ 的第一个实参
+  r8  = 参数个数
+  可调用全部 runtime_* EXTERN（后端已统一声明）
+  str 参数：args[i]+8 为 UTF-8 指针，tag = 2
+  返回 none：tag = 4, val = 0</code></pre><h3>示例（__asm__）</h3><pre><code>* 示例（__asm__）
+  class bf_bf:
+      def __exec__(str code) -&gt; none:     # 解释执行走这里（可选但推荐）
+          return none
+      end
+
+      def __asm__() -&gt; str:               # AOT 编译期走这里
+          return "mov qword ptr [rcx], 4\nxor rax, rax"
+      end
+  end
+
+  @@bf_bf("anything")       # 编译期生成 func_bf_bf__asm__ 并直接 call</code></pre><h3>扩展性</h3><pre><code>* 扩展性
+  - @@lua_lua(code)、@@js_js(code) 遵循同一规则。
+  - 任何模块只要提供实现了 __exec__（或 __asm__）的类，即可被 @@ 调用。
+  - 旧的 __exec__ 路径无需 C ABI、DLL 或编译器特殊处理；
+    __asm__ 是唯一的编译期特例，要求 AOT 编译。</code></pre><h3>与 dll_import 的区别</h3><pre><code>* 与 dll_import 的区别
+  - dll_import 调用原生 DLL，走 C ABI。
+  - @@ 调用 ECL 写的解释器/解析器，纯 ECL 对象和方法。
+  - __asm__ 生成的是本模块内的原生函数，既不是 DLL 调用也不是 ECL 调用。
+  - 三者可以共存。</code></pre><h2 id="ch11">十一、 match-case</h2><pre><code>match expr:
+    case pattern1:
+        # 代码
+    case pattern2:
+        # 代码
+        break
+    case _:
+        # 默认分支
+end</code></pre><h3>前置声明</h3><pre><code>* 前置声明
+  - 默认不 fallthrough。
+  - 在程序任意位置声明 define const FALLTHROUGH 后，
+    整个程序的所有 match 默认 fallthrough。</code></pre><h3>匹配规则 (默认模式)</h3><pre><code>* 匹配规则 (默认模式)
+  - expr 只求值一次，所有 case 比较同一个值。
+  - expr 必须是变量或简单左值，case 体内通过该变量引用匹配值。
+  - 从上到下，第一个匹配的 case 执行，执行完退出 match。
+  - 没有匹配且没有 _ 时，什么都不做，不抛异常。
+  - _ 只能出现一次，建议放最后；_ 之后的 case 不可达，检查器警告。</code></pre><h3>匹配规则 (fallthrough 模式)</h3><pre><code>* 匹配规则 (fallthrough 模式)
+  - 声明 define const FALLTHROUGH 后生效。
+  - 找到第一个匹配的 case，从那里开始执行。
+  - 之后每个 case 的 body 都执行，不管模式是否匹配。
+  - 直到 match 末尾或遇到 break。
+  - 没有匹配且没有 _ 时，什么都不执行。</code></pre><h3>跳转语句</h3><pre><code>* 跳转语句
+  - break 在 match 内表示跳出当前 match，始终合法。
+  - continue 在 match 内是错误（match 不是循环）。</code></pre><h3>模式</h3><pre><code>* 模式
+  - 字面量: case 1: / case "abc": / case True: / case none: / case null:
+  - 类型: case int: / case str: / case Point: / case any:
+  - 多值: case 1, 2, 3: （只允许字面量，不允许混合类型模式）
+  - 通配: case _:
+  - 守卫: case int if cond:</code></pre><h3>约束</h3><pre><code>* 约束
+  - 不支持变量绑定，case int n: 是语法错误。
+  - case 后只能跟字面量/类型/`_`/多值，不能跟任意表达式。
+  - 多值模式里不能混类型模式和字面量模式。
+  - FALLTHROUGH 不能作为值使用（不能赋值/打印/参与运算）。
+  - 类解构、列表/字典解构不支持。</code></pre><h2 id="ch12">十二、 with (上下文管理)</h2><pre><code>with expr:
+    # 代码
+end
+
+with expr as name:
+    # 代码
+end
+
+with a as x, b as y:
+    # 等价于嵌套 with
+end</code></pre><h3>语义</h3><pre><code>* 语义
+  - 进入 with 块时调用 expr.__enter__()。
+  - 如果有 as name，__enter__() 的返回值绑定到 name。
+  - 离开 with 块时调用 obj.__leave__(exc_type, exc_value)。
+  - 正常结束时 exc_type / exc_value 为 none。
+  - 异常时 exc_type 是异常类型，exc_value 是异常值。
+  - __leave__ 返回 true 表示吞掉异常，false 表示继续传播。
+  - 没有 __enter__ 或 __leave__ 时抛 TypeError。
+  - 多个资源等价于嵌套 with，先进入后离开（LIFO）。</code></pre><h3>示例</h3><pre><code>* 示例
+with File("a.txt") as f:
+    print(f.read())
+end</code></pre><h2 id="ch13">十三、 using (成员引入)</h2><pre><code>using obj
+    # 从这一行开始，到当前块结束，obj 的成员可以被直接访问</code></pre><h3>语义</h3><pre><code>* 语义
+  - using obj 后，obj 的成员（属性/方法）可以直接用名字访问，
+    不需要 obj. 前缀。
+  - 不需要 end，作用范围从 using 行开始，到当前块结束
+    （最近的 end / else / elif / except / finally / case）。
+  - 多个 using 叠加: 后 using 的成员覆盖前 using 的同名成员。
+  - 查找顺序: 当前作用域变量 -&gt; using 引入的成员 -&gt; 全局变量。
+  - 写操作: xx &lt;- 1 等价于 obj.xx &lt;- 1。
+  - using 的对象必须是实例或类；否则运行时抛 TypeError。
+  - 同一个块内重复 using 同一对象，检查器警告。</code></pre><h3>示例</h3><pre><code>* 示例
+class a(b, c):
+    def __init__():
+        b.xx()
+        c.xx()
+        using b
+        xx()        # 等价于 b.xx()
+        using c
+        xx()        # 等价于 c.xx()
+    end
+end</code></pre><h3>约束</h3><pre><code>* 约束
+  - using 不能跨函数。
+  - using 引入的成员在块结束后失效。
+  - using 的对象表达式只求值一次。</code></pre><h2 id="ch14">十四、 解包 (* 和 **)</h2><h3>调用时解包</h3><pre><code>1. 调用时解包
+  f(*args)                  args 是 list/tuple，展开为位置参数
+  f(**kwargs)               kwargs 是 dict，展开为关键字参数
+  f(a, *args, b=1, **kwargs)
+
+  - *expr 要求 expr 是 list 或 tuple，按顺序展开。
+  - **expr 要求 expr 是 dict，键必须是 str。
+  - 展开后和显式参数/关键字冲突时抛 TypeError。
+  - **kwargs 必须在参数列表最后。</code></pre><h3>函数定义时收集</h3><pre><code>2. 函数定义时收集
+  def f(int a, *args, int key = 1, **kwargs) -&gt; none:
+  end
+
+  - *args 收集多余位置参数为 list。
+  - **kwargs 收集多余关键字参数为 dict。
+  - *args 之后、**kwargs 之前的参数必须是关键字参数。</code></pre><h3>字面量解包</h3><pre><code>3. 字面量解包
+  a &lt;- [1, 2, *other]        list 展开
+  b &lt;- {**d1, **d2, "k": 1}  dict 展开，后面的键覆盖前面的
+  c &lt;- (1, *t)               tuple 展开
+
+  - * 只能出现在 list/tuple 里，** 只能出现在 dict 里。
+  - *expr 要求 expr 是 list 或 tuple。
+  - **expr 要求 expr 是 dict，键必须是 str。</code></pre><h3>赋值解包</h3><pre><code>4. 赋值解包
+  a, *rest &lt;- [1, 2, 3, 4]   a=1, rest=[2, 3, 4]
+  a, b, *rest &lt;- [1, 2, 3]   a=1, b=2, rest=[3]
+  *init, last &lt;- [1, 2, 3]   init=[1, 2], last=3
+  a, *mid, z &lt;- [1, 2, 3, 4] a=1, mid=[2, 3], z=4
+
+  - 左侧用逗号分隔，最多一个 *name，其余是普通变量。
+  - 右侧必须是 list 或 tuple。
+  - *name 收集中间剩余元素为 list；没有剩余时为空 list。
+  - 元素数量不足时抛 ValueError。
+  - a, *rest &lt;- ... 里的 *rest 不能和 a 重名。</code></pre><h3>约束</h3><pre><code>5. 约束
+  - 解包的对象类型不匹配时抛 TypeError。
+  - ** 的键不是 str 时抛 TypeError。
+  - 赋值解包里 *name 只能出现一次。</code></pre><h2 id="ch15">十五、 内置函数</h2><h3>输入输出</h3><pre><code>1. 输入输出
+  print(*args) -&gt; none        打印参数，空格分隔，换行
+  write(*args) -&gt; none        打印参数，不换行
+  input(str prompt = "") -&gt; str   读一行
+  eprint(*args) -&gt; none       输出到 stderr</code></pre><h3>类型转换</h3><pre><code>2. 类型转换
+  int(any) -&gt; int             转整数
+  float(any) -&gt; float         转 64 位浮点
+  double(any) -&gt; double       转 128 位浮点
+  str(any) -&gt; str             转字符串
+  bool(any) -&gt; bool           真值转换
+  bi(any) -&gt; bi               转 BigInt
+  type(any) -&gt; str            返回类型名
+  code(str) -&gt; code           字符串转代码对象</code></pre><h3>容器与序列</h3><pre><code>3. 容器与序列
+  len(any) -&gt; int             长度 (str/list/dict/tuple)
+  range(int stop) -&gt; list
+  range(int start, int stop, int step = 1) -&gt; list
+  list(any) -&gt; list
+  tuple(any) -&gt; tuple
+  dict(any) -&gt; dict
+  chr(int) -&gt; str             码点转字符串（UTF-8，如 chr(65) == "A"；chr(0) 在 AOT 下不支持）
+  ord(str) -&gt; int             字符串第一个码点的值（如 ord("A") == 65）
+  list.append(any) -&gt; none    列表尾插
+  list.clear() -&gt; none        清空列表
+  dict.get(any key, any default = none) -&gt; any
+  dict.keys() -&gt; list
+  dict.values() -&gt; list
+  dict.has(any key) -&gt; bool
+  slice(list, int start, int end) -&gt; list
+  sizeof(struct名) -&gt; int     仅对 struct 有定义：返回布局大小（字节，含对齐），
+                              如 sizeof(POINT) == 8。
+                              ⚠ 不要用于 struct 以外的类型：str/list/dict 会
+                              返回"长度"而非字节数（量纲不同），int/i64/i32 等
+                              标量会抛 TypeError: xxx 没有大小。请勿在 struct 外使用。</code></pre><h3>数学</h3><pre><code>4. 数学
+  abs(int/float/double) -&gt; 同类型
+  max(*args) -&gt; any
+  min(*args) -&gt; any
+  sum(list) -&gt; int/float
+  pow(base, exp) -&gt; any
+  sqrt(float/double) -&gt; float/double
+  floor(float/double) -&gt; int
+  ceil(float/double) -&gt; int
+  round(float/double, int digits = 0) -&gt; float/double
+  random() -&gt; float
+  random(int n) -&gt; int</code></pre><h3>字符串</h3><pre><code>5. 字符串
+  str.upper() -&gt; str
+  str.lower() -&gt; str
+  str.strip() -&gt; str
+  str.split(str sep = " ") -&gt; list
+  str.join(list) -&gt; str
+  str.find(str sub) -&gt; int
+  str.replace(str old, str new) -&gt; str
+  str.format(*args) -&gt; str     (可选)</code></pre><h3>内存与资源</h3><pre><code>6. 内存与资源
+  new_buffer(int n) -&gt; buffer 新建 n 字节缓冲区
+  &amp;expr -&gt; int                取地址：支持 buffer / struct / str
+                              （str 得到 UTF-8 字节首地址，NUL 结尾）
+  str_from_ptr(int addr, int len = -1) -&gt; str
+                              从裸地址按 UTF-8 读字节构造 str；
+                              len &lt; 0（省略）读到 NUL，len &gt;= 0 读恰好 len 字节
+  free(any) -&gt; null           物理释放整个对象图（list/dict/instance 递归释放
+                              元素/属性），并把变量槽置为 null；
+                              对 null 再 free 是 no-op
+  clone(any) -&gt; any           深拷贝 (可选；`a &lt;- b` 本身就是深拷贝)</code></pre><h3>异常</h3><pre><code>7. 异常
+  Exception(str msg = "")
+  ValueError / TypeError / IndexError / KeyError / ZeroDivisionError /
+  RuntimeError / NameError / DllNotFoundError / StopIteration</code></pre><h3>代码对象</h3><pre><code>8. 代码对象
+  code(str) -&gt; code
+  code.run() -&gt; none</code></pre><h3>其他</h3><pre><code>9. 其他
+  id(any) -&gt; int              对象身份 (可选)
+  hash(any) -&gt; int            哈希值 (可选)
+  exit(int code = 0) -&gt; never 退出程序</code></pre><h2 id="ch16">十六、 struct (结构体)</h2><pre><code>struct POINT:
+    i32 x
+    i32 y
+end
+
+struct RECT:
+    i32 left
+    i32 top
+    i32 right
+    i32 bottom
+end</code></pre><h3>语义</h3><pre><code>* 语义
+  - struct 是值类型，字段按声明顺序布局，对齐规则同 C。
+  - 字段类型: bool / i32 / i64 / int / float / double / str / cstr / wstr / ptr / 嵌套 struct。
+  - 在 ECL 里用 dict 表示: {"x": 0, "y": 0}。
+  - struct 实例可作为普通变量类型使用，也可作为 dll_import 的函数签名类型。</code></pre><h3>构造与字段访问</h3><pre><code>* 构造与字段访问
+  - 构造: pt &lt;- POINT()        （生成对应布局的实例）
+  - 读字段: pt.x
+  - 写字段: pt.x &lt;- 10
+  - 类型判断: pt is POINT 为真；pt is not PAIR / pt is not int 为真。
+  - struct 名可以进入泛型白名单: def T[IV, int] value_of(T x)。</code></pre><h3>sizeof</h3><pre><code>* sizeof
+  - sizeof(POINT) 返回 struct 布局的字节大小（含对齐），如 sizeof(POINT) == 8。
+  - sizeof 只对 struct 保证语义；对 str/list/dict 返回的是"长度"（量纲不同），
+    对 int/float/i64/i32 等标量抛 TypeError: xxx 没有大小。请勿在 struct 外使用。</code></pre><h3>布局</h3><pre><code>* 布局
+  - bool / i32 → 4 字节
+  - i64 / int / str / cstr / wstr / ptr / double → 8 字节
+  - float → 4 字节
+  - 嵌套 struct 按内层大小对齐</code></pre><h3>约束</h3><pre><code>* 约束
+  - struct 不参与 --target dll 导出（导出函数只接受 C ABI 标量类型）。
+  - struct 实例在 ECL 里以 dict 形式承载，但 sizeof / is 按类型名语义处理。</code></pre><h2 id="ch17">十七、 dll_import (动态链接库)</h2><pre><code>dll_import "user32.dll":
+    def MessageBoxW(int hwnd, str text, str caption, int flags) -&gt; int
+    def GetCursorPos(ptr POINT point) -&gt; int
+    def GetWindowRect(int hwnd, out RECT rect) -&gt; int
+end</code></pre><h3>语义</h3><pre><code>* 语义
+  - dll_import 在运行时 LoadLibrary 加载 DLL。
+  - 块里的 def 声明函数签名，没有函数体。
+  - 函数名进入当前作用域，可直接调用或用 using 引入。
+  - 同一个 DLL 可以多次 dll_import，追加函数声明。
+  - 路径可以是相对/绝对路径，或系统 DLL 名。</code></pre><h3>参数修饰</h3><pre><code>* 参数修饰
+  - 默认: 按值传（标量走寄存器，结构体走隐藏指针）。
+  - ptr: 传指针，调用前后都同步。
+  - in: 传指针，调用前写，调用后不读。
+  - out: 传指针，调用前不写，调用后读。
+  - 结构体参数默认按值传；Win32 API 大多要 ptr / in / out。</code></pre><h3>类型映射</h3><pre><code>* 类型映射
+  - bool → BOOL (4 字节)
+  - i32 → int32_t / LONG (4 字节)
+  - i64 → int64_t / LONGLONG (8 字节)
+  - int → int64_t (8 字节)
+  - float → float (xmm)
+  - double → double (xmm)
+  - str → wchar_t* (UTF-8 转 UTF-16)
+  - cstr → char* (UTF-8 直接传)
+  - ptr → void*
+  - none 返回 → void</code></pre><h3>错误</h3><pre><code>* 错误
+  - DLL 找不到 → DllNotFoundError
+  - 函数找不到 → AttributeError
+  - 调用失败 → OSError</code></pre><h3>安全</h3><pre><code>* 安全
+  - REPL 默认允许 dll_import，可用 --no-dll 禁用。
+  - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python main.py compile test.ecl --target asm    # 生成 .asm
+python main.py compile test.ecl --target exe    # 生成 .exe
+python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--target asm</h3><pre><code>* --target asm
+  - 只生成 .asm，不汇编、不链接。</code></pre><h3>--target exe</h3><pre><code>* --target exe
+  - 生成独立可执行文件，无 CRT，/ENTRY:startup。
+  - main 是入口，`startup` 调 `main` 后 `ExitProcess`。</code></pre><h3>--target dll</h3><pre><code>* --target dll
+  - 只导出 public def 的顶层函数。
+  - 导出函数的参数/返回值必须是 C ABI 类型：
+    int / i64 / i32 / float / double / bool / str / cstr / ptr / none。
+  - list / dict / tuple / class / struct 不能作为导出函数的参数/返回值。
+  - 类方法不导出（没有 C ABI 的 self）。
+  - str 导出为 wchar_t*，由 ECL 分配、宿主释放。
+  - 异常在 C ABI 边界上 abort + 打印，不跨边界传播。
+  - .dll 里的 dll_import 仍然可用（运行时 LoadLibrary）。
+  - 无 CRT，/DLL /NOENTRY /NODEFAULTLIB。
+  - 导出函数名不能重载（C ABI 没有重载）。
+  - 导出函数名不能和 dll_import 声明的函数名冲突。</code></pre><h3>宿主调用示例 (C)</h3><pre><code>* 宿主调用示例 (C)
+  HMODULE h = LoadLibraryA("test.dll");
+  int64_t (*add)(int64_t, int64_t) =
+      (int64_t (*)(int64_t, int64_t))GetProcAddress(h, "add");
+  printf("%lld\n", add(1, 2));</code></pre><h3>导出类型映射</h3><pre><code>* 导出类型映射
+  - int → int64_t
+  - i64 → int64_t
+  - i32 → int32_t
+  - float → float (xmm)
+  - double → double (xmm)
+  - bool → int32_t (BOOL)
+  - str → wchar_t* (UTF-16)
+  - cstr → char*
+  - ptr → void*
+  - none → void</code></pre><h2 id="ch19">十九、 特殊说明</h2><h3>特殊说明条目</h3><pre><code>1. 分号忽略: 末尾的分号会被忽略，中间的分号会被当作换行，多个分号按一个计算。
+2. 注释规范:
+   - 单行注释: #
+   - 多行注释: /* ... */
+   - 文档注释: ///
+3. 空值规则:
+   - none 是唯一的"显式空值"，可以作为右值和返回值。
+   - null 表示未初始化/已释放，不能作为右值或返回值。
+   - unknown 表示未定义就使用的变量，不能作为右值或返回值。
+   - x &lt;- null / x &lt;- unknown / return null / return unknown 都是错误。
+4. 未定义变量:
+   - 使用声明但是未定义的变量会得到 null 值
+   - 使用未声明的变量会得到 unknown 值，并产生编译期警告。
+   - print(unknown) 输出 "unknown"。
+   - type(unknown) 返回 "unknown"。
+   - unknown 是 falsy，if unknown: 不成立。
+   - unknown 参与运算抛 TypeError。
+   - unknown == unknown 为 true，unknown == null / none 为 false。
+5. 变量类型:
+   - int 是任意精度，i64 是固定 64 位，i32 是固定 32 位，溢出回绕。
+   - float 是 64 位双精度，double 是 128 位高精度。
+6. 作用域限制:
+   - break / continue 只能在循环体内（match 内的 break 除外，见第十一节）。
+   - goto / label 不能跨函数。
+   - public / private 仅在 class 内或 DLL 导出时有效。
+   - ref 已移除（ECL 0.1.0 新内存模型）；请直接用 a &lt;- b 做深拷贝。
+   - using 不能跨函数，块结束失效。
+7. self 是隐式的:
+   - 方法定义里不写 self，self 不占参数位置。
+   - 方法体里直接使用 self，指向当前实例。
+   - 方法调用 obj.method() 不传 self。
+8. struct / dll_import 只用于和原生 DLL 交互，不影响纯 ECL 代码；
+   struct 实例本身也可以作为普通变量使用（见第十六章）。
+9. i32 只用于 struct 字段和 dll_import 签名，普通变量用 int / i64。
+10. cstr / ptr 只用于 dll_import 签名，普通 ECL 代码用 str / int。
+11. dll_import 声明的函数名和 ECL 函数名冲突时，检查器报错。
+12. DLL 函数调用失败（参数类型不匹配、内存访问违规）会崩溃进程，
+    而不是抛 ECL 异常——这是原生调用的固有风险。
+13. --target dll 和 dll_import 是两个方向：
+    - --target dll：ECL 编译成 DLL，给宿主调用。
+    - dll_import：ECL 运行时调用外部 DLL。
+    两者可以同时使用：ECL 编译成 DLL 后，内部仍可 dll_import 其他 DLL。
+14. @@ 是纯语法糖:
+    - @@X(code) 脱糖为 X().__exec__(code)，X 是扁平类名。
+    - 例外：X 实现了 __asm__ 时改为编译期内联（AOT），不实例化 X。
+    - 不涉及点号访问、模块对象或特殊 IR 指令（__asm__ 只用 asm_call
+      把实参打包后 call 生成的原生函数）。
+    - 命名约定「模块名_类名」是文档建议，编译器只检查
+      「类存在且实现 __exec__ 或 __asm__」。
+    - import 扁平命名约定与 @@ 一致：模块成员以「模块名_成员名」暴露，
+      不使用点号访问。</code></pre><h3>运行时错误定位（行号 / 列号）</h3><pre><code>15. 运行时错误定位（行号 / 列号）:
+    - 未捕获的运行时错误会带出错位置：
+        解释器: 运行时错误: [行 2, 列 8] IndexError: list index out of range
+        AOT   : Unhandled Exception: [行 2, 列 8] IndexError: list index out of range
+    - 位置指向实际出错的那条语句 / 那个调用或下标表达式（不是函数入口），
+      在函数、方法、循环、分支里都会指到里面的具体源码行。
+    - 实现：编译器在每条语句、每个调用和下标表达式前发一条 ('pos', 行, 列)；
+      解释器把它记在 VM 上、异常抛出时补进异常对象；AOT 生成
+      runtime_set_pos 调用，由运行时在崩溃时打印。
+    - str(e)（ECL 代码里拿到的异常文本）不受影响，仍是「类型: 消息」，
+      行列号只出现在程序崩溃的那行报错里。
+    - debug / release（仅 AOT 编译）：
+        python ecl.py compile x.ecl              # debug（默认）：报错带 [行 X, 列 Y]
+        python ecl.py compile x.ecl --release    # release：报错不带行列号
+      release 下编译器根本不发 ('pos', 行, 列) 指令，所以既没有
+      runtime_set_pos 调用，也没有位置信息（体积/速度略优）。
+      runtime.c 也会用 -DECL_RELEASE 单独编一份（runtime.release.obj），
+      记录/打印行列号的代码整块不编进去。
+      解释执行（run）始终是 debug，等价于带行列号。
+      .eclc 缓存会把 release 记进 header flags（bit1），debug/release
+      缓存不会互相混用。
+    - 退出码：解释器 run 遇到运行时错误退出码为 1，和 AOT 程序崩溃一致。</code></pre><h3>固定长度 list 初始化数量校验</h3><pre><code>16. 固定长度 list 初始化数量校验:
+    - list[N] int 声明固定长度 N，初始化时元素数量必须等于 N。
+    - 数量不符 → 运行时 ValueError:
+        固定长度 list 需要 N 个元素，得到 M 个
+    - list[int][N] 这种「类型在前、长度在后」的写法不存在。</code></pre><h3>块结构与缩进</h3><pre><code>17. 块结构与缩进:
+    - 块由 end 显式闭合；end 与块首行对齐，不缩进。
+    - 缩进仅用于可读性，不参与语法解析；tab/space 混用不报错。
+    - 推荐空格缩进（4 个），但不强制。
+    - 推论: 代码可以压成一行（缩进可删、end 可贴行尾），
+      分号中间当换行、末尾忽略。代码生成器不需要维护缩进层级。</code></pre><h3>数字字面量标记与隐式乘法</h3><pre><code>18. 数字字面量标记与隐式乘法:
+    - \ 是数字字面量的标记字符：\x (十六进制) \b (二进制) \o (八进制)
+      \e (科学计数法) \d (double)。
+    - 数字后紧跟标识符 → 隐式乘法: 2x → 2 * x；2x2 → 2 * x2。
+    - e/d/x 单独出现是标识符（2e10 → 2 * e10，2d → 2 * d）。
+    - 旧写法 0xFF / 0b101 / 0o111 / 2e10 / 3.14d 不再有效或语义变更。
+    - 字符串里的 \ 仍是转义字符（\n \t \\ \" 等），和数字上下文分开。</code></pre><h3>内存模型 / free / 深拷贝</h3><pre><code>19. 内存模型 / free / 深拷贝:
+    - `a &lt;- b` 是深拷贝：变量独占一份数据，之后修改 `b` 不影响 `a`。
+    - 容器元素/实例属性在插入时同样深拷贝；没有 CoW，没有引用计数，没有自动 GC。
+    - `free(x)` 物理释放 `x` 持有的内存并把 `x` 置为 `null`；
+      对 list/dict/instance 递归释放整个对象图（元素、键、属性值）。
+    - `free(a)` 只释放 `a` 的副本，不影响通过 `b &lt;- a` 拷贝出来的 `b`；
+      对已经为 `null` 的变量再 `free` 是 no-op。
+    - 生命周期由程序员显式 `free` 管理，或由进程退出统一回收。</code></pre>
+<footer>ECL 0.2.3 · 完整语法库 · 由 语法库.txt 自动生成</footer>
+</main>
+</div>
+<script>
+(function () {
+  var input = document.getElementById('search');
+  var main = document.querySelector('main');
+  input.addEventListener('input', function () {
+    var q = this.value.trim().toLowerCase();
+    var nodes = main.querySelectorAll('h2, h3, pre, ul.list, p');
+    if (!q) {
+      nodes.forEach(function (n) { n.classList.remove('hidden'); });
+      return;
+    }
+    nodes.forEach(function (n) {
+      n.classList.toggle('hidden', n.textContent.toLowerCase().indexOf(q) === -1);
+    });
+  });
+})();
+</script>
+</body>
+</html>
