@@ -3,14 +3,3 @@ NOTICE
 This project's primary source code is licensed under the MIT License.
 The full text of the MIT License is provided in the LICENSE file at the
 root of this repository.
-
-This repository also includes the following third-party tools, each
-governed by its own license:
-
-- uasm64.exe: UASM
-  License: Sybase Open Watcom Public License 1.0
-  Full license text: licenses/uasm/LICENSE
-
-- lld-link.exe: lld-link
-  License: University of Illinois/NCSA Open Source License
-  Full license text: licenses/lld-link/LICENSE.TXT

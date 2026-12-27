@@ -19,17 +19,14 @@ python ecl.py compile example/fs.ecl --target dll --remove-output
 python ecl.py run example/fs_usage.ecl
 ```
 
-- `example/testdll.c` 是示例 DLL 的源码；`example/testdll.dll` 已随目录提供。
-  重新编译：`python example/build_testdll.py`（需要 MSVC）。
-- `example/test.ecl` 是 `--target dll` 的导出示例；`example/simple.ecl` 是加载它的宿主示例。
-- `compile --target asm` 只需要项目目录内的 `uasm64.exe`。
-- `compile --target exe/dll` 使用项目目录内的 `uasm64.exe` + `lld-link.exe` 完成汇编/链接。
-  `runtime.c` 由项目目录内的 `clang-cl.exe` 编译（`cl.exe` 仅作为后备）。
+- `compile --target asm` 只生成汇编文本。
+- `compile --target exe/dll` 使用项目内的纯 Python 工具 `uasm.py`（汇编）与
+  `link.py`（链接）完成；`runtime.c` 由项目目录内的 `clang-cl.exe` 编译。
   没有编译器时，如果已有 `runtime.obj`，会直接使用预编译对象。
 - `compile --target dll` 生成无 CRT 的 `.dll`，只导出 `public def` 的顶层函数
-  （C ABI 包装 + `.def`）；同时生成 `.lib` / `.exp`。
+  （C ABI 包装符号 + PE 导出表）。
 - `compile --remove-output` 在成功链接后删除本次生成的中间文件
-  （`.asm` / `.obj` / `.def` / `.lib` / `.exp` / `.eclc`），只保留最终 `.exe` / `.dll`。
+  （`.asm` / `.obj` / `.eclc`），只保留最终 `.exe` / `.dll`。
   `--target asm` 时保留 `.asm`，只清理编译缓存。
 - AOT 运行时会动态加载 `ucrtbase.dll`（Windows 自带）里的 `_gcvt` / `strtod` / `sqrt`，
   用于生成和 Python `repr` 一致的“最短 round-trip”浮点字符串。
@@ -42,11 +39,10 @@ python ecl.py run example/fs_usage.ecl
 ## 测试
 
 ```powershell
-cd test
-python test_all.py        # 对 test1..test18 各跑一遍：AOT 与解释器逐行比对
+python test/test.py        # 完整回归：test1..test20 一致性 + 崩溃/release + 生成器负例 + DLL
 ```
 
-`test_all.py` 对每个 `testN.ecl`：`compile --remove-output -o temp/testN.exe` →
+`test/test.py` 对每个 `testN.ecl`：`compile --remove-output -o temp/testN.exe` →
 跑 exe 取 stdout → `ecl.py run` 同一份源码取 stdout → 两份输出逐行比对
 （统一 CRLF/LF：解释器走 Python 文本流是 CRLF，AOT 直接写 LF）。
 `test11` / `test12` 是**预期编译失败**的负例，脚本改为断言编译失败 +
@@ -91,12 +87,12 @@ token 对比。
 `test12` 不能补 `__exec__`：补上之后 `run` 模式会回退到 `__exec__` 并成功运行，
 它就不再是负例了。
 
-回归前请确认 `uasm64.exe`、`lld-link.exe` 和 `clang-cl.exe`（或已有
-`runtime.obj`）存在；缺工具时 `compile` 会直接失败。
+回归前只需确认 `clang-cl.exe` 或已有 `runtime.obj`；`uasm.py` / `link.py`
+是项目内的纯 Python 模块，无需额外可执行工具。
 
 ## AOT 架构
 
-`token_parse → ast_parse → checker → compiler(IR) → asm.py(汇编) → uasm64/lld-link`
+`token_parse → ast_parse → checker → compiler(IR) → asm.py(汇编) → uasm.py/link.py`
 配合 `runtime.c` 的动态值运行时（Value 标签 + BigInt + list/dict/class/instance +
 异常 setjmp）。解释器路径是同一份 IR 交 `vm.py` 执行。
 
@@ -162,7 +158,7 @@ token 对比。
   - AOT 的除零错误消息补上 `除零错误`（原来只有类型名）；
   - `ecl.py run` 遇到运行时错误退出码改为 1（原来看起来「成功」）；
   - `run` 命中缓存那条路径原来会 `traceback.print_exc()` 打印 Python 栈，已删。
-- 回归：`test_all.py` 的 `CRASH_CASES` 会跑两个必崩的小程序，断言 AOT 和解释器
+- 回归：`test/test.py` 的 `CRASH_CASES` 会跑两个必崩的小程序，断言 AOT 和解释器
   的报错里都出现 `[行 2, 列 8]` / `[行 2, 列 11]`。
 - **debug / release（仅 AOT）**：`compile --release` 时编译器（`Compiler.release`）
   的 `_emit_pos` 直接不发 `pos` 指令，于是既没有 `runtime_set_pos` 调用，

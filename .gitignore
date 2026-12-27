@@ -2,8 +2,6 @@
 *.asm
 !setjmp.asm
 *.exe
-!uasm64.exe
-!lld-link.exe
 !clang-cl.exe
 __pycache__/
 *.pyc
@@ -11,7 +9,6 @@ __pycache__/
 *.def
 *.dll
 *.lib
-!kernel32.lib
 tests/.tmp/
 test/temp/
 self_hosting/temp/

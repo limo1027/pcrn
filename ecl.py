@@ -26,7 +26,6 @@ import os
 import pathlib
 import subprocess
 import sys
-import platform
 
 import dl
 import repl
@@ -40,6 +39,8 @@ from errors import EclException, LexerError, ParseError
 from interpreter import Interpreter
 from asm import AsmGenerator
 from optimizer import Optimizer
+import uasm
+import link
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent
 
@@ -54,8 +55,6 @@ def runtime_path(relative: str) -> pathlib.Path:
 
 
 ROOT_DIR = runtime_path(".")
-LOCAL_ASSEMBLER = runtime_path("uasm64.exe")
-LOCAL_LINKER = runtime_path("lld-link.exe")
 LOCAL_COMPILER = runtime_path("clang-cl.exe")
 
 
@@ -74,19 +73,6 @@ def resolve_module_path(module):
         if candidate.exists():
             return candidate
     return None
-
-
-def detect_arch():
-    m = platform.machine().lower()
-    if m in ('amd64', 'x86_64'):
-        return 'x64'
-    if m in ('x86', 'i386', 'i686'):
-        return 'x86'
-    if m in ('arm64', 'aarch64'):
-        return 'arm64'
-    if m in ('arm', 'armv7l'):
-        return 'arm'
-    return m
 
 
 def collect_imported_files(content, seen=None):
@@ -456,30 +442,6 @@ def find_compiler():
     return None
 
 
-def find_assembler():
-    """项目目录自带的 uasm64.exe。"""
-    if LOCAL_ASSEMBLER.exists():
-        return LOCAL_ASSEMBLER
-    return None
-
-
-def find_linker():
-    """项目目录自带的 lld-link.exe。"""
-    if LOCAL_LINKER.exists():
-        return LOCAL_LINKER
-    return None
-
-
-def find_sdk_lib_dirs():
-    """项目自带的库目录：./sdk_lib/<arch>（含 kernel32.lib）。"""
-    arch = detect_arch()
-    sdk_dir = ROOT_DIR / 'sdk_lib' / arch
-    lib_file = sdk_dir / 'kernel32.lib'
-    if lib_file.exists():
-        return [sdk_dir]
-    return []
-
-
 def tool_env():
     """构造子进程环境，剔除 MSVC 的 INCLUDE/LIB/LIBPATH。"""
     env = dict(os.environ)
@@ -488,36 +450,65 @@ def tool_env():
     return env
 
 
-def _assemble_command(assembler, asm_file, obj_file):
-    if assembler.name.lower().startswith('uasm'):
-        # UASM 的 -Fo 后面必须跟空格，且需要 -win64 生成 COFF64
-        return [str(assembler), '-win64', '-q', '-c',
-                '-Fo', str(obj_file), str(asm_file)]
-    return [str(assembler), '/c', f'/Fo{obj_file}', str(asm_file)]
+class ToolError(Exception):
+    """内置汇编器/链接器执行失败。"""
 
 
-def _link_command(linker, objs, out_file, target, def_file, lib_dirs):
-    lld = linker.name.lower().startswith('lld')
-    args = [str(linker), *[str(o) for o in objs], f'/OUT:{out_file}']
-    if lld:
-        args.append(f'/MACHINE:{detect_arch().upper()}')
-    args += ['/NODEFAULTLIB', '/DEBUG:NONE', '/OPT:REF', '/OPT:ICF']
-    if target == 'dll':
-        args += ['/DLL', '/NOENTRY', f'/DEF:{def_file}']
-    else:
-        args += ['/SUBSYSTEM:CONSOLE', '/ENTRY:startup']
-    if lld:
-        for d in lib_dirs:
-            args.append(f'/LIBPATH:{d}')
-    args.append('kernel32.lib')
-    return args
+def assemble_to_obj(asm_file, obj_file, verbose=False):
+    """用 uasm.py 把 .asm 汇编成 COFF .obj。"""
+    try:
+        text = pathlib.Path(asm_file).read_text(encoding='utf-8')
+        result = uasm.assemble(text)
+        data = uasm.build_obj(result)
+        pathlib.Path(obj_file).write_bytes(data)
+    except Exception as err:
+        raise ToolError(
+            f"uasm.py failed for {asm_file}: "
+            f"{type(err).__name__}: {err}") from err
+    if verbose:
+        print(f"[asm] {asm_file} -> {obj_file} (uasm.py)", file=sys.stderr)
+
+
+def link_to_binary(objs, out_file, target, export_symbols=None,
+                   verbose=False):
+    """用 link.py 链接 .obj：支持 exe 与 dll（含导出包装符号映射）。"""
+    try:
+        modules = [link.parse_obj(pathlib.Path(o).read_bytes())
+                   for o in objs]
+        if target == 'dll':
+            pairs = list(export_symbols or [])
+            wrappers = [wrapper for _, wrapper in pairs]
+            merged = link.merge_objects(
+                modules, exports=wrappers, dll=True)
+            # asm 里导出名对应 ecl_export_<name> 包装符号；
+            # link.py 按导出名直接查符号，这里建立 导出名 -> 包装符号 别名。
+            for export_name, wrapper in pairs:
+                if wrapper in merged['symbols']:
+                    merged['symbols'][export_name] = \
+                        merged['symbols'][wrapper]
+                elif wrapper in merged['data_labels']:
+                    merged['data_labels'][export_name] = \
+                        merged['data_labels'][wrapper]
+            merged['exports'] = [name for name, _ in pairs]
+            data = link.build_exe(
+                merged, dll=True, dll_name=pathlib.Path(out_file).name)
+        else:
+            merged = link.merge_objects(modules)
+            data = link.build_exe(merged)
+        pathlib.Path(out_file).write_bytes(data)
+    except Exception as err:
+        raise ToolError(
+            f"link.py failed for {out_file}: "
+            f"{type(err).__name__}: {err}") from err
+    if verbose:
+        print(f"[link] {out_file} (link.py)", file=sys.stderr)
 
 
 def compile_aot(content, source_path, args, remove_output=None):
     """AOT 编译 .ecl -> .asm -> (可选) .exe
 
     remove_output=True 时在成功链接后删除本次生成的中间文件
-    （.asm/.obj/.def/.lib/.exp/.eclc），只保留最终 .exe/.dll。
+    （.asm/.obj/.eclc），只保留最终 .exe/.dll。
     """
     if remove_output is None:
         remove_output = getattr(args, 'remove_output', False)
@@ -556,24 +547,18 @@ def compile_aot(content, source_path, args, remove_output=None):
                     f"Warning: could not remove {cpath}: {e}", file=sys.stderr)
         return
     # ---------- 组装 + 链接 ----------
-    # 全部使用项目自带的工具链（uasm64 / clang-cl / lld-link），不依赖 MSVC。
-    assembler = find_assembler()
-    linker = find_linker()
-    if assembler is None:
-        print(f"Assembler not found: {LOCAL_ASSEMBLER}", file=sys.stderr)
-        sys.exit(1)
-    if linker is None:
-        print(f"Linker not found: {LOCAL_LINKER}", file=sys.stderr)
-        sys.exit(1)
-
+    # 使用纯 Python 的 uasm.py / link.py 汇编与链接，不依赖 MSVC。
     env = tool_env()
     compiler = find_compiler()
     obj_file = asm_file.with_suffix('.obj')
+    verbose = getattr(args, 'verbose', False)
 
     # 1. 汇编用户代码
-    subprocess.run(
-        _assemble_command(assembler, asm_file, obj_file),
-        check=True, env=env)
+    try:
+        assemble_to_obj(asm_file, obj_file, verbose=verbose)
+    except ToolError as e:
+        print(f"Assemble error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # 2. 汇编 setjmp.asm
     setjmp_asm = ROOT_DIR / 'setjmp.asm'
@@ -587,9 +572,11 @@ def compile_aot(content, source_path, args, remove_output=None):
         or setjmp_asm.stat().st_mtime > setjmp_obj.stat().st_mtime
     )
     if need_build_setjmp:
-        subprocess.run(
-            _assemble_command(assembler, setjmp_asm, setjmp_obj),
-            check=True, env=env)
+        try:
+            assemble_to_obj(setjmp_asm, setjmp_obj, verbose=verbose)
+        except ToolError as e:
+            print(f"Assemble error: {e}", file=sys.stderr)
+            sys.exit(1)
 
     # 3. 编译 runtime.c（使用项目自带的 clang-cl.exe；没有时使用已有的 runtime.obj）
     #    debug / release 用两个不同的 .obj：release 版编译时加 -DECL_RELEASE，
@@ -651,36 +638,20 @@ def compile_aot(content, source_path, args, remove_output=None):
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
     # 4. 链接
-    def_file = None
-    if args.target == 'dll':
-        def_file = out_file.with_suffix('.def')
-        lines = ['EXPORTS']
-        for export_name, wrapper in gen.export_symbols:
-            lines.append(f'    {export_name}={wrapper}')
-        def_file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-
-    lib_dirs = find_sdk_lib_dirs()
-    if not lib_dirs:
-        missing = ROOT_DIR / 'sdk_lib' / detect_arch() / 'kernel32.lib'
-        print(f"Kernel32 library not found: {missing}", file=sys.stderr)
+    try:
+        link_to_binary(
+            [obj_file, runtime_obj, setjmp_obj],
+            out_file, args.target, gen.export_symbols,
+            verbose=verbose)
+    except ToolError as e:
+        print(f"Link error: {e}", file=sys.stderr)
         sys.exit(1)
-    link_args = _link_command(
-        linker,
-        [obj_file, runtime_obj, setjmp_obj],
-        out_file, args.target, def_file,
-        lib_dirs,
-    )
-    subprocess.run(link_args, check=True, env=env)
     kind = 'DLL' if args.target == 'dll' else 'executable'
     print(f"Generated {kind}: {out_file}")
 
     if remove_output:
         # 只删除本次编译的中间产物，保留最终 exe/dll。
         intermediates = [asm_file, obj_file, cpath]
-        if def_file is not None:
-            intermediates.append(def_file)
-            intermediates.append(out_file.with_suffix('.lib'))
-            intermediates.append(out_file.with_suffix('.exp'))
         removed = []
         for path in dict.fromkeys(intermediates):
             try:
@@ -749,7 +720,7 @@ def build_parser():
                            help='Legacy flag (runtime.c is always compiled/linked without the CRT)')
     p_compile.add_argument('--remove-output', action='store_true',
                            help='Remove intermediate artifacts after successful compilation '
-                                '(.asm/.obj/.def/.lib/.exp/.eclc), keeping the final .exe/.dll')
+                                '(.asm/.obj/.eclc), keeping the final .exe/.dll')
     p_compile.add_argument('--no-cache', action='store_true',
                            help='Skip .eclc cache')
     p_compile.add_argument('--used-cache', action='store_true',

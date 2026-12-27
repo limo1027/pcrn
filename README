@@ -58,7 +58,6 @@ load x.eclc.txt -o x.eclc	从文本重建缓存（调试用）
 --release         AOT release 构建：运行时报错不带 [行 X, 列 Y]（默认 debug 带），
                   runtime.c 也按 -DECL_RELEASE 单独编一份
 --no-dll          禁用 dll_import（安全沙箱）
---msvc-bin        指定 MSVC 工具链目录（默认自动探测）
 语言速览
 完整语法见 语法库.txt。
 变量与类型
@@ -158,7 +157,7 @@ end
                               │    vm.py      │              │      asm.py       │
                               │  解释执行 IR  │              │ IR → MASM x64     │
                               └───────┬───────┘              └─────────┬─────────┘
-                                      │                        uasm64 + lld-link
+                                      │                        uasm.py + link.py
                               ┌───────▼───────┐              ┌─────────▼─────────┐
                               │interpreter.py │              │ runtime.c (无 CRT)│
                               └───────────────┘              └───────────────────┘
@@ -192,9 +191,8 @@ ecl load ir.txt -o test.run.eclc        # 重建缓存后 run
 AOT 工具链要求
 目标	需要	
 --target asm	无（纯文本输出）	
-exe / dll	汇编器（uasm64.exe 或 MSVC ml64.exe）+ 链接器（lld-link.exe 或	
-	MSVC link.exe）+ 编译器（clang-cl.exe 或 cl.exe，编译 runtime.c）	
-工具按优先级自动探测：项目目录下的本地工具 → vswhere 定位的 MSVC → PATH。
+exe / dll	uasm.py 汇编 + link.py 链接（纯 Python，无需外部可执行工具）；	
+	runtime.c 由 clang-cl.exe 编译（或直接使用已有 runtime.obj）	
 运行时只依赖 kernel32.dll，无 CRT、无 .NET、无其他运行库。
 设计亮点
 三态空值：none 可作右值/返回值；null 表示未初始化/已释放（使用报错）；
