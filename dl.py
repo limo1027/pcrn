@@ -1,14 +1,14 @@
-# dl.py — ECLC (ECL cache) 序列化 / 反序列化库
+# dl.py — PCRN (pcrn cache) 序列化 / 反序列化库
 #
 # 职责:
-#   save_eclc / read_eclc   二进制 .eclc 读写
-#   dump_eclc / load_eclc   二进制 <-> 文本 (.eclc.txt) 互转
+#   save_pcrnc / read_pcrnc   二进制 .pcrnc 读写
+#   dump_pcrnc / load_pcrnc   二进制 <-> 文本 (.pcrnc.txt) 互转
 #   is_valid                缓存失效检查
 #
 # 不是 CLI。由 main.py 的子命令和测试代码 import 使用。
 #
-# 文件格式 (.eclc):
-#   magic:    b'ECLC'          (4)
+# 文件格式 (.pcrnc):
+#   magic:    b'PCRN'          (4)
 #   version:  uint32 LE        (IR_VERSION)
 #   flags:    uint32 LE        (bit0 = aot_mode, bit1 = release)
 #   src_hash: 32 bytes         (源文件 SHA-256)
@@ -28,7 +28,7 @@ from class_and_vars import NULL, I64, WStr
 # 常量
 # ============================================================
 
-MAGIC = b'ECLC'
+MAGIC = b'PCRN'
 HEADER_FMT = '<4sII32sQQ'
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
 
@@ -46,7 +46,7 @@ IR_VERSION = 7
 NULL_SENTINEL = '#NULL#'
 
 
-class EclcFormatError(Exception):
+class PcrncFormatError(Exception):
     """缓存文件格式错误 / 版本不匹配 / 损坏"""
     pass
 
@@ -129,14 +129,14 @@ def _write_val(f, v):
             _write_val(f, k)
             _write_val(f, val)
     else:
-        raise EclcFormatError(
+        raise PcrncFormatError(
             f"IR cache does not support type: {type(v).__name__} (value: {v!r})")
 
 
 def _read_val(f):
     tag_b = f.read(1)
     if not tag_b:
-        raise EclcFormatError("Unexpected end of IR data")
+        raise PcrncFormatError("Unexpected end of IR data")
     tag = tag_b[0]
 
     if tag == TAG_NONE:
@@ -146,85 +146,85 @@ def _read_val(f):
     if tag == TAG_BOOL:
         b = f.read(1)
         if not b:
-            raise EclcFormatError("bool data truncated")
+            raise PcrncFormatError("bool data truncated")
         return bool(b[0])
     if tag == TAG_INT:
         b = f.read(8)
         if len(b) != 8:
-            raise EclcFormatError("int data truncated")
+            raise PcrncFormatError("int data truncated")
         return struct.unpack('<q', b)[0]
     if tag == TAG_FLOAT:
         b = f.read(8)
         if len(b) != 8:
-            raise EclcFormatError("float data truncated")
+            raise PcrncFormatError("float data truncated")
         return struct.unpack('<d', b)[0]
     if tag == TAG_WSTR:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("wstr length truncated")
+            raise PcrncFormatError("wstr length truncated")
         n = struct.unpack('<I', b)[0]
         s = f.read(n)
         if len(s) != n:
-            raise EclcFormatError("wstr content truncated")
+            raise PcrncFormatError("wstr content truncated")
         return WStr(s.decode('utf-8'))
     if tag == TAG_STR:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("str length truncated")
+            raise PcrncFormatError("str length truncated")
         n = struct.unpack('<I', b)[0]
         s = f.read(n)
         if len(s) != n:
-            raise EclcFormatError("str content truncated")
+            raise PcrncFormatError("str content truncated")
         try:
             return s.decode('utf-8')
         except UnicodeDecodeError as e:
-            raise EclcFormatError(f"str is not valid UTF-8: {e}")
+            raise PcrncFormatError(f"str is not valid UTF-8: {e}")
     if tag == TAG_DECIMAL:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("decimal length truncated")
+            raise PcrncFormatError("decimal length truncated")
         n = struct.unpack('<I', b)[0]
         s = f.read(n)
         if len(s) != n:
-            raise EclcFormatError("decimal content truncated")
+            raise PcrncFormatError("decimal content truncated")
         try:
             return Decimal(s.decode('ascii'))
         except Exception as e:
-            raise EclcFormatError(f"invalid decimal content: {e}")
+            raise PcrncFormatError(f"invalid decimal content: {e}")
     if tag == TAG_I64:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("i64 length truncated")
+            raise PcrncFormatError("i64 length truncated")
         n = struct.unpack('<I', b)[0]
         s = f.read(n)
         if len(s) != n:
-            raise EclcFormatError("i64 content truncated")
+            raise PcrncFormatError("i64 content truncated")
         return I64(int(s.decode('ascii')))
     if tag == TAG_BIGINT:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("bigint length truncated")
+            raise PcrncFormatError("bigint length truncated")
         n = struct.unpack('<I', b)[0]
         s = f.read(n)
         if len(s) != n:
-            raise EclcFormatError("bigint content truncated")
+            raise PcrncFormatError("bigint content truncated")
         return int(s.decode('ascii'))
     if tag == TAG_TUPLE:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("tuple length truncated")
+            raise PcrncFormatError("tuple length truncated")
         n = struct.unpack('<I', b)[0]
         return tuple(_read_val(f) for _ in range(n))
     if tag == TAG_LIST:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("list length truncated")
+            raise PcrncFormatError("list length truncated")
         n = struct.unpack('<I', b)[0]
         return [_read_val(f) for _ in range(n)]
     if tag == TAG_DICT:
         b = f.read(4)
         if len(b) != 4:
-            raise EclcFormatError("dict length truncated")
+            raise PcrncFormatError("dict length truncated")
         n = struct.unpack('<I', b)[0]
         d = {}
         for _ in range(n):
@@ -233,14 +233,14 @@ def _read_val(f):
             d[k] = val
         return d
 
-    raise EclcFormatError(f"Unknown TAG: {tag}")
+    raise PcrncFormatError(f"Unknown TAG: {tag}")
 
 
 # ============================================================
-# 二进制 .eclc 读写
+# 二进制 .pcrnc 读写
 # ============================================================
 
-def _write_eclc_to(f, ir, exc, aot_mode, src_hash, release=False):
+def _write_pcrnc_to(f, ir, exc, aot_mode, src_hash, release=False):
     flags = (1 if aot_mode else 0) | (2 if release else 0)
     f.write(struct.pack(HEADER_FMT, MAGIC, IR_VERSION, flags,
                         src_hash, len(ir), len(exc)))
@@ -250,8 +250,8 @@ def _write_eclc_to(f, ir, exc, aot_mode, src_hash, release=False):
         _write_val(f, entry)
 
 
-def save_eclc(path, ir, exc, aot_mode, src_hash, release=False):
-    """把 IR + exception_table 写成 .eclc 二进制文件。
+def save_pcrnc(path, ir, exc, aot_mode, src_hash, release=False):
+    """把 IR + exception_table 写成 .pcrnc 二进制文件。
 
     src_hash: 32 字节 bytes（源文件 SHA-256）
     release:  AOT release 构建（不带 pos 指令），写进 flags bit1 以便区分缓存
@@ -259,42 +259,42 @@ def save_eclc(path, ir, exc, aot_mode, src_hash, release=False):
     if not isinstance(src_hash, (bytes, bytearray)) or len(src_hash) != 32:
         raise ValueError("src_hash must be 32 bytes")
     with open(path, 'wb') as f:
-        _write_eclc_to(f, ir, exc, aot_mode, bytes(src_hash), release)
+        _write_pcrnc_to(f, ir, exc, aot_mode, bytes(src_hash), release)
 
 
-def _read_eclc_header(f):
+def _read_pcrnc_header(f):
     hdr = f.read(HEADER_SIZE)
     if len(hdr) < HEADER_SIZE:
-        raise EclcFormatError("Incomplete cache header")
+        raise PcrncFormatError("Incomplete cache header")
     magic, ver, flags, src_hash, ir_len, exc_len = struct.unpack(
         HEADER_FMT, hdr)
     if magic != MAGIC:
-        raise EclcFormatError(
+        raise PcrncFormatError(
             f"Bad cache magic: {magic!r}, expected {MAGIC!r}")
     return ver, flags, src_hash, ir_len, exc_len
 
 
-def read_eclc(path, expected_aot_mode=None, expected_release=None):
-    """读 .eclc，返回 (ir, exc, aot_mode, src_hash)。
+def read_pcrnc(path, expected_aot_mode=None, expected_release=None):
+    """读 .pcrnc，返回 (ir, exc, aot_mode, src_hash)。
 
     expected_aot_mode / expected_release 非 None 时校验匹配；
-    不匹配抛 EclcFormatError。版本不匹配也抛 EclcFormatError（调用方回退重编）。
+    不匹配抛 PcrncFormatError。版本不匹配也抛 PcrncFormatError（调用方回退重编）。
     """
     with open(path, 'rb') as f:
-        ver, flags, src_hash, ir_len, exc_len = _read_eclc_header(f)
+        ver, flags, src_hash, ir_len, exc_len = _read_pcrnc_header(f)
 
         if ver != IR_VERSION:
-            raise EclcFormatError(
+            raise PcrncFormatError(
                 f"Cache version {ver} does not match current IR_VERSION {IR_VERSION}")
 
         aot_mode = bool(flags & 1)
         release = bool(flags & 2)
         if expected_aot_mode is not None and aot_mode != expected_aot_mode:
-            raise EclcFormatError(
+            raise PcrncFormatError(
                 f"Cache mode mismatch: file has aot_mode={aot_mode}, "
                 f"expected {expected_aot_mode}")
         if expected_release is not None and release != expected_release:
-            raise EclcFormatError(
+            raise PcrncFormatError(
                 f"Cache build mode mismatch: file has release={release}, "
                 f"expected {expected_release}")
 
@@ -302,7 +302,7 @@ def read_eclc(path, expected_aot_mode=None, expected_release=None):
         for _ in range(ir_len):
             op = _read_val(f)
             if not isinstance(op, tuple):
-                raise EclcFormatError(
+                raise PcrncFormatError(
                     f"IR instruction is not a tuple: {type(op).__name__}")
             ir.append(op)
 
@@ -310,14 +310,14 @@ def read_eclc(path, expected_aot_mode=None, expected_release=None):
         for _ in range(exc_len):
             entry = _read_val(f)
             if not isinstance(entry, dict):
-                raise EclcFormatError(
+                raise PcrncFormatError(
                     f"exception_table entry is not a dict: {type(entry).__name__}")
             exc.append(entry)
 
         # 检查文件尾没有多余数据
         tail = f.read(1)
         if tail:
-            raise EclcFormatError("Cache file has trailing data")
+            raise PcrncFormatError("Cache file has trailing data")
 
     return ir, exc, aot_mode, src_hash
 
@@ -329,8 +329,8 @@ def is_valid(path, src_bytes, aot_mode, release=False):
     """
     try:
         with open(path, 'rb') as f:
-            ver, flags, src_hash, ir_len, exc_len = _read_eclc_header(f)
-    except (OSError, EclcFormatError):
+            ver, flags, src_hash, ir_len, exc_len = _read_pcrnc_header(f)
+    except (OSError, PcrncFormatError):
         return False
 
     if ver != IR_VERSION:
@@ -387,7 +387,7 @@ def _val_to_text(v):
         return '{' + ', '.join(
             f'{_val_to_text(k)}: {_val_to_text(val)}'
             for k, val in items) + '}'
-    raise EclcFormatError(
+    raise PcrncFormatError(
         f"Text dump does not support type: {type(v).__name__}")
 
 
@@ -451,7 +451,7 @@ def _unflatten_ir(flat):
         while stack and stack[-1][0] >= depth:
             stack.pop()
         if not stack:
-            raise EclcFormatError(f"Flat IR name hierarchy error: {name!r}")
+            raise PcrncFormatError(f"Flat IR name hierarchy error: {name!r}")
         parent_depth, parent_list, parent_name = stack[-1]
 
         if op[0] in ('func', 'method_func'):
@@ -474,12 +474,12 @@ def _unflatten_ir(flat):
     return root
 
 
-def dump_eclc_text(path, flat=False):
-    """读 .eclc，返回文本（不写文件）。"""
-    ir, exc, aot_mode, src_hash = read_eclc(path)
+def dump_pcrnc_text(path, flat=False):
+    """读 .pcrnc，返回文本（不写文件）。"""
+    ir, exc, aot_mode, src_hash = read_pcrnc(path)
 
     lines = []
-    lines.append(f"# ECLC v{IR_VERSION}  mode={'aot' if aot_mode else 'interp'}  "
+    lines.append(f"# PCRN v{IR_VERSION}  mode={'aot' if aot_mode else 'interp'}  "
                  f"src_hash={src_hash.hex()}  ir_len={len(ir)}  exc_len={len(exc)}")
 
     if flat:
@@ -499,11 +499,11 @@ def dump_eclc_text(path, flat=False):
     return '\n'.join(lines) + '\n'
 
 
-def dump_eclc_pretty(cache_path):
+def dump_pcrnc_pretty(cache_path):
     """缩进版 dump：func/method_func 的子代码占位符显示为
     '<code 首子节点~末子节点>'（如 '<code 0.0~0.6>'）。
-    注意：仅供人读，roundtrip 请用 dump_eclc_text。"""
-    ir, exc, aot_mode, src_hash = read_eclc(cache_path)
+    注意：仅供人读，roundtrip 请用 dump_pcrnc_text。"""
+    ir, exc, aot_mode, src_hash = read_pcrnc(cache_path)
     flat = _flatten_ir(ir)
 
     # 构建 父编号 -> 直接子编号列表 的映射（编号本身已编码层级）
@@ -526,7 +526,7 @@ def dump_eclc_pretty(cache_path):
             op[idx] = '<code empty>'
         return _val_to_text(tuple(op))
 
-    lines = [f"# ECLC v{IR_VERSION} mode={'aot' if aot_mode else 'interp'} "
+    lines = [f"# PCRN v{IR_VERSION} mode={'aot' if aot_mode else 'interp'} "
              f"src_hash={src_hash.hex()}",
              f"# ir_len={len(ir)} exc_len={len(exc)}",
              "--- IR (flat, pretty) ---"]
@@ -540,11 +540,11 @@ def dump_eclc_pretty(cache_path):
     return '\n'.join(lines) + '\n'
 
 
-def load_eclc_text(text, aot_mode, src_hash, flat=False):
+def load_pcrnc_text(text, aot_mode, src_hash, flat=False):
     """把文本解析成 (ir, exc)。
 
     aot_mode / src_hash 由调用方提供（文本里虽然有 header 注释，
-    但 load 的语义是"重建 .eclc"，头信息以调用方为准）。
+    但 load 的语义是"重建 .pcrnc"，头信息以调用方为准）。
     """
     ir = []
     exc = []
@@ -565,31 +565,31 @@ def load_eclc_text(text, aot_mode, src_hash, flat=False):
             continue
 
         if section is None:
-            raise EclcFormatError(
+            raise PcrncFormatError(
                 f"Line {line_no}: not inside any section: {stripped!r}")
 
         if section == 'ir_flat':
             if ':' not in stripped:
-                raise EclcFormatError(
+                raise PcrncFormatError(
                     f"Line {line_no}: flat IR format error: {stripped!r}")
             name, expr_text = stripped.split(':', 1)
             flat_entries.append((name.strip(), expr_text.strip()))
         elif section == 'ir':
             if ':' not in stripped:
-                raise EclcFormatError(
+                raise PcrncFormatError(
                     f"Line {line_no}: IR format error: {stripped!r}")
             _, expr_text = stripped.split(':', 1)
             ir.append(_parse_text_expr(expr_text.strip(), line_no))
         elif section == 'exc':
             if ':' not in stripped:
-                raise EclcFormatError(
+                raise PcrncFormatError(
                     f"Line {line_no}: exception_table format error: {stripped!r}")
             _, expr_text = stripped.split(':', 1)
             exc.append(_parse_text_expr(expr_text.strip(), line_no))
 
     if flat:
         if not flat_entries:
-            raise EclcFormatError("No IR entries read in flat mode")
+            raise PcrncFormatError("No IR entries read in flat mode")
         # flat_entries 的 name 来自 dump 的编号，但 load 只关心层级，
         # 重新按顺序组树
         parsed = []
@@ -610,14 +610,14 @@ def _parse_text_expr(expr_text, line_no):
         try:
             node = ast.literal_eval(safe)
         except (ValueError, SyntaxError) as e:
-            raise EclcFormatError(
+            raise PcrncFormatError(
                 f"Line {line_no}: could not parse: {expr_text!r} ({e})")
         return node
 
     try:
         node = ast.literal_eval(expr_text)
     except (ValueError, SyntaxError) as e:
-        raise EclcFormatError(
+        raise PcrncFormatError(
             f"Line {line_no}: could not parse: {expr_text!r} ({e})")
     return _text_to_val(node)
 
@@ -626,16 +626,16 @@ def _parse_text_expr(expr_text, line_no):
 # 便捷：文本文件 <-> 二进制文件
 # ============================================================
 
-def dump_eclc_file(cache_path, text_path, flat=False):
-    """读 .eclc，写 .eclc.txt"""
-    text = dump_eclc_text(cache_path, flat=flat)
+def dump_pcrnc_file(cache_path, text_path, flat=False):
+    """读 .pcrnc，写 .pcrnc.txt"""
+    text = dump_pcrnc_text(cache_path, flat=flat)
     with open(text_path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
 
 
-def load_eclc_file(text_path, cache_path, aot_mode, src_hash, flat=False):
-    """读 .eclc.txt，写 .eclc"""
+def load_pcrnc_file(text_path, cache_path, aot_mode, src_hash, flat=False):
+    """读 .pcrnc.txt，写 .pcrnc"""
     with open(text_path, 'r', encoding='utf-8') as f:
         text = f.read()
-    ir, exc = load_eclc_text(text, aot_mode, src_hash, flat=flat)
-    save_eclc(cache_path, ir, exc, aot_mode, src_hash)
+    ir, exc = load_pcrnc_text(text, aot_mode, src_hash, flat=flat)
+    save_pcrnc(cache_path, ir, exc, aot_mode, src_hash)

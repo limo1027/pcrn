@@ -1,16 +1,16 @@
 # ============================================================
-# lib/fs.ecl —— 纯 ECL 文件系统库（Windows / kernel32）
+# lib/fs.pcrn —— 纯 pcrn 文件系统库（Windows / kernel32）
 #
 # 只依赖 Windows 自带的 kernel32.dll，不依赖自写辅助 DLL。
 #
 # 约定：
-#   - 对外路径参数用 str（ECL 字符串 UTF-8）：
+#   - 对外路径参数用 str（pcrn 字符串 UTF-8）：
 #     CreateFileW 等 W 版 API 声明成 wstr，运行时会自动 UTF-8 -> UTF-16
 #   - 文件内容按 UTF-8 字节原样读写：
 #     * 写入：&content 得到 str 的 UTF-8 字节地址，
 #             lstrlenA(&content) 得到真实字节数后交给 WriteFile
 #     * 读取：ReadFile 读进 buffer，再用 str_from_ptr(&data, size)
-#             按 UTF-8 字节构造成 ECL str
+#             按 UTF-8 字节构造成 pcrn str
 #   - 使用完后自清理新申请的 buffer
 #
 # 可用接口（from fs import ...）：

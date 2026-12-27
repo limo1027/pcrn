@@ -1,7 +1,7 @@
 # ============================================================
 # test7：__exec__ + __asm__ 双模式类
-#   python ecl.py run     test/test7.ecl     # 走 __exec__（解释执行）
-#   python ecl.py compile test/test7.ecl -o test/test7.exe && test/test7.exe
+#   python pcrn.py run     test/test7.pcrn     # 走 __exec__（解释执行）
+#   python pcrn.py compile test/test7.pcrn -o test/test7.exe && test/test7.exe
 #                                            # AOT 走 __asm__ 内联
 # 验证：同一个 @@ 调用点，解释执行回退到 __exec__、AOT 走 __asm__，
 #       两条路径互斥（只会走一条）。两种模式的输出完全相同。

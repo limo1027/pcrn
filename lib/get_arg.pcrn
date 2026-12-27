@@ -1,4 +1,4 @@
-# std/get_arg.ecl —— 命令行参数（纯 ECL，无辅助 API）
+# std/get_arg.pcrn —— 命令行参数（纯 pcrn，无辅助 API）
 dll_import "kernel32.dll":
     def GetCommandLineA() -> cstr
 end

@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""ECL 语言服务器 (LSP over stdio, JSON-RPC) — 按 ECL 0.1.0 语法文档实现"""
+"""pcrn 语言服务器 (LSP over stdio, JSON-RPC) — 按 pcrn 0.1.0 语法文档实现"""
 import json
 import re
 import sys
 # ============ 词典（依据语法文档）============
 KEYWORD_DOC = {
     # 变量定义
-    "<-":    "Assignment (ECL uses <- instead of =)",
+    "<-":    "Assignment (pcrn uses <- instead of =)",
     "<->":   "Swap two variables",
     "define": "Declare a variable only, assigned null. define const FALLTHROUGH enables match fallthrough.",
     "ref":   "Pass by reference, sharing the underlying memory. Can only bind variables.",
@@ -356,7 +356,7 @@ def make_hover(name):
     if name in TYPES:
         return f"**{name}** — Type: {TYPES[name]}"
     if name in BUILTIN_FUNCS:
-        return f"```ecl\n{BUILTIN_FUNCS[name]}\n```"
+        return f"```pcrn\n{BUILTIN_FUNCS[name]}\n```"
     return None
 
 
@@ -370,7 +370,7 @@ def handle(msg):
                 "completionProvider": {"triggerCharacters": ["(", "."]},
                 "definitionProvider": True,
             },
-            "serverInfo": {"name": "ecl-lsp", "version": "0.3.0"},
+            "serverInfo": {"name": "pcrn-lsp", "version": "0.3.0"},
         }})
     elif method == "textDocument/didOpen":
         p = msg["params"]
@@ -389,7 +389,7 @@ def handle(msg):
             content = make_hover(word)
             if not content and word in definitions.get(uri, {}):
                 d = definitions[uri][word]
-                content = f"```ecl\n{d['detail']}\n```\n{d['doc']}"
+                content = f"```pcrn\n{d['detail']}\n```\n{d['doc']}"
             if content:
                 send({"jsonrpc": "2.0", "id": msg["id"], "result": {
                     "contents": {"kind": "markdown", "value": content}}})

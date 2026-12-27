@@ -8,8 +8,8 @@ assignees: ''
 
 ## 提议的语法
 
-```ecl
-# 你希望 ECL 代码写成什么样(目标语法，不一定是当前可运行的)
+```pcrn
+# 你希望 pcrn 代码写成什么样(目标语法，不一定是当前可运行的)
 # 例: 结构体字段默认值
 struct POINT:
     i32 x <- 0
@@ -33,7 +33,7 @@ p <- POINT()
 - [ ] IR 指令(需要新增或修改指令形状 → IR_VERSION 需要 +1)
 - [ ] VM / 解释器执行
 - [ ] AOT 后端(asm.py / runtime.c / setjmp.asm)
-- [ ] .eclc 缓存格式
+- [ ] .pcrnc 缓存格式
 - [ ] struct / dll_import 签名规则
 - [ ] 其他语言(@@ 外部语言执行)
 

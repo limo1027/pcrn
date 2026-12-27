@@ -1,9 +1,9 @@
 # ============================================================
 # test14：自定义异常类型（解释器 与 AOT 必须一致）
-#   python ecl.py run     test/test14.ecl
-#   python ecl.py compile test/test14.ecl -o test/test14.exe && test/test14.exe
+#   python pcrn.py run     test/test14.pcrn
+#   python pcrn.py compile test/test14.pcrn -o test/test14.exe && test/test14.exe
 # 覆盖：class MyErr(Exception) + raise 实例、except 按类名捕获、
-#       except 基类（ECL 基类 + 内建异常基类名）、except Exception 兜底、
+#       except 基类（pcrn 基类 + 内建异常基类名）、except Exception 兜底、
 #       except X as e 拿到真实例（字段 + __str__）、重抛、finally、
 #       以及内建异常仍然照旧。
 # 期望：通过: 16 失败: 0
@@ -61,7 +61,7 @@ end
 check("except as e gets fields", kind == "ValueError" and msg == "bad value")
 check("except as e uses class __str__", text == "ValueError: bad value")
 
-# 3) ECL 基类链匹配
+# 3) pcrn 基类链匹配
 hit <- false
 try:
     raise MyErr2("nested")

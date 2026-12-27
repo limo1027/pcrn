@@ -1,7 +1,7 @@
 # ============================================================
 # test10：下标越界 / 缺 key / 不可下标（解释器 与 AOT 必须一致）
-#   python ecl.py run     test/test10.ecl
-#   python ecl.py compile test/test10.ecl -o test/test10.exe && test/test10.exe
+#   python pcrn.py run     test/test10.pcrn
+#   python pcrn.py compile test/test10.pcrn -o test/test10.exe && test/test10.exe
 # 覆盖：list/tuple/str/buffer 越界 → IndexError，list 赋值越界 → IndexError，
 #       dict 缺 key → KeyError，不可下标对象 → TypeError，
 #       以及 int/i64/i32/bool 都能当下标。

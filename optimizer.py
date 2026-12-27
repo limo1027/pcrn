@@ -1,6 +1,6 @@
 class Optimizer:
     """
-    ECL 中间表示 (IR) 优化器。
+    pcrn 中间表示 (IR) 优化器。
     包含：常量折叠、死代码消除。
     """
 

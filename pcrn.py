@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ECL (Easy Control Language) 解释器 / AOT 编译器 / 缓存工具
+pcrn (Readable Native, Python and C) 解释器 / AOT 编译器 / 缓存工具
 
 用法（打包成 exe 后，假设可执行文件为 main.exe）:
   main                                         # 交互式 REPL
-  main test.ecl                                # 解释执行（兼容旧用法）
-  main run test.ecl                            # 解释执行
-  main compile test.ecl                        # AOT 编译到 .asm
-  main compile test.ecl --target exe           # AOT 编译到 .exe
-  main dump test.eclc                          # 反汇编缓存为文本
-  main load test.eclc.txt -o x.eclc            # 从文本重建缓存（调试用）
+  main test.pcrn                                # 解释执行（兼容旧用法）
+  main run test.pcrn                            # 解释执行
+  main compile test.pcrn                        # AOT 编译到 .asm
+  main compile test.pcrn --target exe           # AOT 编译到 .exe
+  main dump test.pcrnc                          # 反汇编缓存为文本
+  main load test.pcrnc.txt -o x.pcrnc            # 从文本重建缓存（调试用）
 
 用法（用 Python 运行）:
   python main.py                               # 交互式 REPL
-  python main.py test.ecl                      # 解释执行（兼容旧用法）
-  python main.py run test.ecl                  # 解释执行
-  python main.py compile test.ecl --target exe # AOT 编译到 .exe
-  python main.py dump test.eclc                # 反汇编缓存为文本
-  python main.py load test.eclc.txt -o x.eclc  # 从文本重建缓存（调试用）
+  python main.py test.pcrn                      # 解释执行（兼容旧用法）
+  python main.py run test.pcrn                  # 解释执行
+  python main.py compile test.pcrn --target exe # AOT 编译到 .exe
+  python main.py dump test.pcrnc                # 反汇编缓存为文本
+  python main.py load test.pcrnc.txt -o x.pcrnc  # 从文本重建缓存（调试用）
 """
 
 import argparse
@@ -35,7 +35,7 @@ from class_and_vars import (ImportStmt, ExprStmt, Call, Variable,
                             Assign, Swap, Binary, Program)
 from checker import Checker, CheckError
 from compiler import Compiler, CompileError
-from errors import EclException, LexerError, ParseError
+from errors import PcrnException, LexerError, ParseError
 from interpreter import Interpreter
 from asm import AsmGenerator
 from optimizer import Optimizer
@@ -67,9 +67,9 @@ MODULE_SEARCH_DIRS = (pathlib.Path('.'),
 
 
 def resolve_module_path(module):
-    """把 import 的模块名解析成 .ecl 文件；找不到返回 None。"""
+    """把 import 的模块名解析成 .pcrn 文件；找不到返回 None。"""
     for base in MODULE_SEARCH_DIRS:
-        candidate = base / (module + '.ecl')
+        candidate = base / (module + '.pcrn')
         if candidate.exists():
             return candidate
     return None
@@ -120,11 +120,11 @@ def newer_imported_file(content, cache_mtime):
 def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
                        verbose=False, without_check=False,
                        source_path=None, used_cache=False, release=False):
-    """词法 -> 语法 -> 检查 -> 编译 -> 优化，带 .eclc 缓存。
+    """词法 -> 语法 -> 检查 -> 编译 -> 优化，带 .pcrnc 缓存。
 
     缓存策略：
-      - .ecl 内容 hash 必须匹配；
-      - .ecl（以及它 import 的模块）的修改时间比 .eclc 新时自动重编；
+      - .pcrn 内容 hash 必须匹配；
+      - .pcrn（以及它 import 的模块）的修改时间比 .pcrnc 新时自动重编；
       - used_cache=True 时跳过上述检查，强制读现有缓存。
     release: AOT release 构建（运行时报错不带行列号），只影响 AOT。
     返回 (ir, exception_table)。
@@ -135,14 +135,14 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
     if not no_cache and cache_path.exists():
         if used_cache:
             try:
-                ir, exc, _, _ = dl.read_eclc(
+                ir, exc, _, _ = dl.read_pcrnc(
                     cache_path, expected_aot_mode=aot_mode,
                     expected_release=bool(release) if aot_mode else False)
                 if verbose:
                     print(f"[cache] forcing use of {cache_path}",
                           file=sys.stderr)
                 return ir, exc
-            except (dl.EclcFormatError, OSError) as e:
+            except (dl.PcrncFormatError, OSError) as e:
                 if verbose:
                     print(f"[cache] could not force cache use, recompiling: {e}",
                           file=sys.stderr)
@@ -172,14 +172,14 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
 
             if fresh:
                 try:
-                    ir, exc, _, _ = dl.read_eclc(
+                    ir, exc, _, _ = dl.read_pcrnc(
                         cache_path, expected_aot_mode=aot_mode,
                         expected_release=(bool(release) if aot_mode else False))
                     if verbose:
                         print(f"[cache] hit {cache_path}",
                               file=sys.stderr)
                     return ir, exc
-                except (dl.EclcFormatError, OSError) as e:
+                except (dl.PcrncFormatError, OSError) as e:
                     if verbose:
                         print(f"[cache] corrupted, recompiling: {e}",
                               file=sys.stderr)
@@ -227,7 +227,7 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
     # 未做静态检查的 IR 不写入缓存，避免后续正常 run 命中后跳过检查。
     if not no_cache and not without_check:
         try:
-            dl.save_eclc(cache_path, ir, exception_table,
+            dl.save_pcrnc(cache_path, ir, exception_table,
                          aot_mode, src_hash,
                          release=bool(release) if aot_mode else False)
             if verbose:
@@ -240,13 +240,13 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
 
 
 def cache_path_for(source_path, aot_mode, output_path=None):
-    """确定 .eclc 路径。
+    """确定 .pcrnc 路径。
 
     - output_path 指定时，放 output_path 同目录
     - 否则放源文件同目录
-    - 文件名后缀 .run.eclc / .aot.eclc 区分模式
+    - 文件名后缀 .run.pcrnc / .aot.pcrnc 区分模式
     """
-    mode_suffix = '.aot.eclc' if aot_mode else '.run.eclc'
+    mode_suffix = '.aot.pcrnc' if aot_mode else '.run.pcrnc'
     if output_path is not None:
         base = output_path.with_suffix('')
     elif source_path is not None:
@@ -260,26 +260,26 @@ def cache_path_for(source_path, aot_mode, output_path=None):
 # 解释执行
 # ============================================================
 
-def run_ecl(content, source_path=None, without_check=False,
+def run_pcrn(content, source_path=None, without_check=False,
             no_cache=False, verbose=False, allow_dll=True,
             used_cache=False):
-    """完整执行 ECL 代码：编译（带缓存） -> VM 执行"""
-    # 直接跑 .eclc：跳过词法/语法/检查/编译，只读缓存
-    if source_path is not None and source_path.suffix == '.eclc':
+    """完整执行 pcrn 代码：编译（带缓存） -> VM 执行"""
+    # 直接跑 .pcrnc：跳过词法/语法/检查/编译，只读缓存
+    if source_path is not None and source_path.suffix == '.pcrnc':
         try:
-            ir, exception_table, aot_mode, _ = dl.read_eclc(source_path)
-        except dl.EclcFormatError as e:
+            ir, exception_table, aot_mode, _ = dl.read_pcrnc(source_path)
+        except dl.PcrncFormatError as e:
             print(f"Cache format error: {e}", file=sys.stderr)
             return None
         if aot_mode:
             print(f"Error: {source_path} is an AOT-mode cache and "
-                  f"cannot be interpreted directly (use run to read .run.eclc)",
+                  f"cannot be interpreted directly (use run to read .run.pcrnc)",
                   file=sys.stderr)
             return None
         interp = Interpreter(allow_dll=allow_dll)
         try:
             interp.run_bytecode(ir, exception_table)
-        except EclException as e:
+        except PcrnException as e:
             print(f"Runtime error: {e.format_with_pos()}", file=sys.stderr)
             return None
         except Exception as e:
@@ -287,11 +287,11 @@ def run_ecl(content, source_path=None, without_check=False,
             return None
         return interp
 
-    # .ecl 源文件：走缓存编译
+    # .pcrn 源文件：走缓存编译
     if source_path is not None:
         cpath = cache_path_for(source_path, aot_mode=False)
     else:
-        cpath = pathlib.Path('a.run.eclc')
+        cpath = pathlib.Path('a.run.pcrnc')
 
     ir, exception_table = compile_with_cache(
         content, aot_mode=False, cache_path=cpath,
@@ -301,7 +301,7 @@ def run_ecl(content, source_path=None, without_check=False,
     interp = Interpreter(allow_dll=allow_dll)
     try:
         interp.run_bytecode(ir, exception_table)
-    except EclException as e:
+    except PcrnException as e:
         print(f"Runtime error: {e.format_with_pos()}", file=sys.stderr)
         return None
     except Exception as e:
@@ -357,11 +357,11 @@ def try_wrap_print(content):
 
 
 # ============================================================
-# REPL：执行闭包（编译留在 main，交互在 ecl_repl）
+# REPL：执行闭包（编译留在 main，交互在 pcrn_repl）
 # ============================================================
 
 def make_repl_runner(args):
-    """构造注入给 ecl_repl 的执行闭包。
+    """构造注入给 pcrn_repl 的执行闭包。
 
     - 同一个 Interpreter 贯穿整个会话（globals 持续累积）
     - 每条语句独立编译（不经缓存），错误以异常抛出由 REPL 呈现
@@ -427,7 +427,7 @@ def make_repl_runner(args):
 
 
 def run_repl(args):
-    """启动 REPL：编译职责留在 main，交互职责交给 ecl_repl。"""
+    """启动 REPL：编译职责留在 main，交互职责交给 pcrn_repl。"""
     repl.main(run_fragment=make_repl_runner(args))
 
 
@@ -480,7 +480,7 @@ def link_to_binary(objs, out_file, target, export_symbols=None,
             wrappers = [wrapper for _, wrapper in pairs]
             merged = link.merge_objects(
                 modules, exports=wrappers, dll=True)
-            # asm 里导出名对应 ecl_export_<name> 包装符号；
+            # asm 里导出名对应 pcrn_export_<name> 包装符号；
             # link.py 按导出名直接查符号，这里建立 导出名 -> 包装符号 别名。
             for export_name, wrapper in pairs:
                 if wrapper in merged['symbols']:
@@ -505,10 +505,10 @@ def link_to_binary(objs, out_file, target, export_symbols=None,
 
 
 def compile_aot(content, source_path, args, remove_output=None):
-    """AOT 编译 .ecl -> .asm -> (可选) .exe
+    """AOT 编译 .pcrn -> .asm -> (可选) .exe
 
     remove_output=True 时在成功链接后删除本次生成的中间文件
-    （.asm/.obj/.eclc），只保留最终 .exe/.dll。
+    （.asm/.obj/.pcrnc），只保留最终 .exe/.dll。
     """
     if remove_output is None:
         remove_output = getattr(args, 'remove_output', False)
@@ -579,7 +579,7 @@ def compile_aot(content, source_path, args, remove_output=None):
             sys.exit(1)
 
     # 3. 编译 runtime.c（使用项目自带的 clang-cl.exe；没有时使用已有的 runtime.obj）
-    #    debug / release 用两个不同的 .obj：release 版编译时加 -DECL_RELEASE，
+    #    debug / release 用两个不同的 .obj：release 版编译时加 -DPCRN_RELEASE，
     #    runtime.c 里记录/打印行列号的代码根本不会编进去。
     runtime_c = ROOT_DIR / 'runtime.c'
     if release:
@@ -602,7 +602,7 @@ def compile_aot(content, source_path, args, remove_output=None):
         need_rebuild = False
     if need_rebuild:
         if compiler is not None:
-            mode_flags = ['/DECL_RELEASE'] if release else []
+            mode_flags = ['/DPCRN_RELEASE'] if release else []
             # runtime.c 自带 memcpy/memset，必须无 CRT 编译（/Zl）
             # clang /O1 会对本运行时的 union/指针别名做过度优化，
             # 导致关键字参数、默认参数等路径出错；用 /Od 保证语义正确。
@@ -678,35 +678,35 @@ def prog_name():
     """
     if getattr(sys, 'frozen', False) or '__compiled__' in globals():
         return pathlib.Path(sys.argv[0]).stem or 'main'
-    return 'python ecl.py'
+    return 'python pcrn.py'
 
 
 def build_parser():
     parser = argparse.ArgumentParser(
         prog=prog_name(),
-        description='ECL (Easy Control Language) interpreter / AOT compiler / cache tool',
+        description='pcrn (Readable Native, Python and C) interpreter / AOT compiler / cache tool',
     )
     parser.add_argument('--no-dll', action='store_true',
                         help='Disable dll_import in the REPL (allowed by default)')
     sub = parser.add_subparsers(dest='cmd')
 
     # ---- run ----
-    p_run = sub.add_parser('run', help='Interpret .ecl (REPL if omitted)')
+    p_run = sub.add_parser('run', help='Interpret .pcrn (REPL if omitted)')
     p_run.add_argument('source', nargs='?', type=pathlib.Path,
-                       help='Input .ecl or .eclc file (REPL if omitted)')
+                       help='Input .pcrn or .pcrnc file (REPL if omitted)')
     p_run.add_argument('--without-check', action='store_true',
                        help='Skip static checks')
     p_run.add_argument('--no-cache', action='store_true',
-                       help='Skip .eclc cache')
+                       help='Skip .pcrnc cache')
     p_run.add_argument('--used-cache', action='store_true',
-                       help='Force use of existing .eclc cache (even if .ecl is newer)')
+                       help='Force use of existing .pcrnc cache (even if .pcrn is newer)')
     p_run.add_argument('--verbose', action='store_true',
                        help='Print cache hit/miss messages')
     p_run.add_argument('--no-dll', action='store_true',
                        help='Disable dll_import (allowed by default)')
 
     # ---- compile ----
-    p_compile = sub.add_parser('compile', help='AOT compile .ecl')
+    p_compile = sub.add_parser('compile', help='AOT compile .pcrn')
     p_compile.add_argument('source', type=pathlib.Path)
     p_compile.add_argument('--target', choices=['asm', 'exe', 'dll'],
                            default='exe',
@@ -720,21 +720,21 @@ def build_parser():
                            help='Legacy flag (runtime.c is always compiled/linked without the CRT)')
     p_compile.add_argument('--remove-output', action='store_true',
                            help='Remove intermediate artifacts after successful compilation '
-                                '(.asm/.obj/.eclc), keeping the final .exe/.dll')
+                                '(.asm/.obj/.pcrnc), keeping the final .exe/.dll')
     p_compile.add_argument('--no-cache', action='store_true',
-                           help='Skip .eclc cache')
+                           help='Skip .pcrnc cache')
     p_compile.add_argument('--used-cache', action='store_true',
-                           help='Force use of existing .eclc cache (even if .ecl is newer)')
+                           help='Force use of existing .pcrnc cache (even if .pcrn is newer)')
     p_compile.add_argument('--verbose', action='store_true',
                            help='Print cache hit/miss messages')
     p_compile.add_argument('--release', action='store_true',
                            help='Release build (AOT only): runtime errors omit [Line X, Col Y]; '
-                                'runtime.c is also compiled separately with -DECL_RELEASE '
+                                'runtime.c is also compiled separately with -DPCRN_RELEASE '
                                 '(runtime.release.obj), producing a smaller binary; '
                                 'the default is debug, with line/column info in errors')
 
     # ---- dump ----
-    p_dump = sub.add_parser('dump', help='Disassemble .eclc to text')
+    p_dump = sub.add_parser('dump', help='Disassemble .pcrnc to text')
     p_dump.add_argument('cache', type=pathlib.Path)
     p_dump.add_argument('-o', '--output', type=pathlib.Path,
                         help='Output file (default stdout)')
@@ -745,10 +745,10 @@ def build_parser():
 
     # ---- load ----
     p_load = sub.add_parser(
-        'load', help='Rebuild .eclc from text (for debugging)')
+        'load', help='Rebuild .pcrnc from text (for debugging)')
     p_load.add_argument('text', type=pathlib.Path)
     p_load.add_argument('-o', '--output', type=pathlib.Path, required=True,
-                        help='Path of output .eclc')
+                        help='Path of output .pcrnc')
     p_load.add_argument('--aot', action='store_true',
                         help='Rebuild as an AOT-mode cache (default: interpreter mode)')
     p_load.add_argument('--flat', action='store_true',
@@ -760,7 +760,7 @@ def build_parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    # 兼容旧用法：python main.py test.ecl -> python main.py run test.ecl
+    # 兼容旧用法：python main.py test.pcrn -> python main.py run test.pcrn
     if argv and argv[0] not in ('run', 'compile', 'dump', 'load') \
             and not argv[0].startswith('-'):
         argv.insert(0, 'run')
@@ -788,9 +788,9 @@ def main(argv=None):
             print(f"Error: file not found: {args.source}", file=sys.stderr)
             sys.exit(1)
 
-        if args.source.suffix == '.eclc':
-            # .eclc 是二进制，不读 text
-            interp = run_ecl(None, source_path=args.source,
+        if args.source.suffix == '.pcrnc':
+            # .pcrnc 是二进制，不读 text
+            interp = run_pcrn(None, source_path=args.source,
                              without_check=args.without_check,
                              no_cache=args.no_cache,
                              verbose=args.verbose,
@@ -798,13 +798,13 @@ def main(argv=None):
                              used_cache=args.used_cache)
         else:
             content = args.source.read_text(encoding='utf-8')
-            interp = run_ecl(content, source_path=args.source,
+            interp = run_pcrn(content, source_path=args.source,
                              without_check=args.without_check,
                              no_cache=args.no_cache,
                              verbose=args.verbose,
                              allow_dll=not args.no_dll,
                              used_cache=args.used_cache)
-        # 运行时错误（run_ecl 返回 None）要给出非 0 退出码，
+        # 运行时错误（run_pcrn 返回 None）要给出非 0 退出码，
         # 和 AOT 程序崩溃时一致（脚本/CI 才能判断失败）。
         sys.exit(0 if interp is not None else 1)
 
@@ -829,8 +829,8 @@ def main(argv=None):
         if not args.cache.exists():
             print(f"Error: file not found: {args.cache}", file=sys.stderr)
             sys.exit(1)
-        text = (dl.dump_eclc_pretty(str(args.cache)) if args.pretty
-                else dl.dump_eclc_text(str(args.cache), flat=args.flat))
+        text = (dl.dump_pcrnc_pretty(str(args.cache)) if args.pretty
+                else dl.dump_pcrnc_text(str(args.cache), flat=args.flat))
         if args.output is not None:
             pathlib.Path(args.output).write_text(text, encoding='utf-8')
             print(f"Wrote: {args.output}")
@@ -845,9 +845,9 @@ def main(argv=None):
         try:
             text = args.text.read_text(encoding='utf-8')
             src_hash = dl.make_src_hash(text)
-            dl.load_eclc_file(args.text, args.output, args.aot,
+            dl.load_pcrnc_file(args.text, args.output, args.aot,
                               src_hash, flat=args.flat)
-        except dl.EclcFormatError as e:
+        except dl.PcrncFormatError as e:
             print(f"Text format error: {e}", file=sys.stderr)
             sys.exit(1)
         print(f"Rebuilt cache: {args.output}")

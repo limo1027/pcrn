@@ -1,40 +1,40 @@
-ECL — Easy Control Language
+pcrn — Readable Native, Python and C
 ╔════════════════════════════════════════════╗
 ║                                            ║
-║              ECL 0.2.3                     ║
-║        Easy Control Language               ║
+║                 pcrn 0.2.3                 ║
+║       Readable Native, Python and C        ║
 ║        简单, 兼容, 极致                     ║
 ║                                            ║
 ╚════════════════════════════════════════════╝
 解释执行 + AOT 编译到无 CRT 原生 exe/dll 的一门动态语言
 简介
-ECL 是一门类 Python 语法的动态语言，具有以下特点：
+pcrn 是一门类 Python 语法的动态语言，具有以下特点：
 双模式执行：同一套 IR，既能由 VM 解释执行，也能 AOT 编译为 Windows x64
 汇编，链接成独立无 CRT 的 .exe / .dll
 与原生世界互操作：dll_import 直接调用 Win32/任意 DLL；--target dll 把
-ECL 编译成 DLL 供 C 宿主调用
+pcrn 编译成 DLL 供 C 宿主调用
 动态类型 + 类型注解：a <- 7 自动推断，int x <- 9 显式声明，静态检查器
 提供类型校验与警告
 现代语言特性：闭包、函数重载、多继承、泛型函数（编译期特化）、match-case、
 is / is not 类型判断、with 上下文管理、using 成员引入、异常处理、结构体
 三态空值语义：none（显式空值）、null（空指针）、unknown（未定义变量
 的值）严格区分
-编译缓存：.eclc 二进制缓存，源码/依赖变更自动重编，支持文本 dump/load
+编译缓存：.pcrnc 二进制缓存，源码/依赖变更自动重编，支持文本 dump/load
 调试
 快速开始
 运行方式
 # 用 Python 运行
-python ecl.py                # 交互式 REPL
-python ecl.py run test.ecl   # 解释执行
+python pcrn.py                # 交互式 REPL
+python pcrn.py run test.pcrn   # 解释执行
 # 打包成 exe 后
 main.exe                     # REPL
-main.exe run test.ecl        # 解释执行
+main.exe run test.pcrn        # 解释执行
 第一个程序
-# hello.ecl
+# hello.pcrn
 def greet(name) -> str:
     return "Hello, ${name}!"
 end
-print(greet("ECL"))
+print(greet("pcrn"))
 int n <- 10
 total <- 0
 for i in 1..=n:
@@ -42,21 +42,21 @@ for i in 1..=n:
 end
 print("sum =", total)
 AOT 编译
-python ecl.py compile hello.ecl --target exe   # 独立 exe（无 CRT）
-python ecl.py compile lib.ecl --target dll     # 动态库，宿主可直接调用
-python ecl.py compile hello.ecl --target asm   # 只生成汇编
+python pcrn.py compile hello.pcrn --target exe   # 独立 exe（无 CRT）
+python pcrn.py compile lib.pcrn --target dll     # 动态库，宿主可直接调用
+python pcrn.py compile hello.pcrn --target asm   # 只生成汇编
 工具链
 命令	说明	
-run test.ecl	解释执行（也支持直接跑 .eclc 缓存）	
-compile test.ecl	AOT 编译，--target 选择 asm / exe / dll	
-dump test.eclc	反汇编缓存为文本（--flat 拍平嵌套函数）	
-load x.eclc.txt -o x.eclc	从文本重建缓存（调试用）	
+run test.pcrn	解释执行（也支持直接跑 .pcrnc 缓存）	
+compile test.pcrn	AOT 编译，--target 选择 asm / exe / dll	
+dump test.pcrnc	反汇编缓存为文本（--flat 拍平嵌套函数）	
+load x.pcrnc.txt -o x.pcrnc	从文本重建缓存（调试用）	
 常用编译选项：
 --without-check   跳过静态检查
 --no-cache / --used-cache  控制缓存行为
 --remove-output   编译成功后清理中间文件
 --release         AOT release 构建：运行时报错不带 [行 X, 列 Y]（默认 debug 带），
-                  runtime.c 也按 -DECL_RELEASE 单独编一份
+                  runtime.c 也按 -DPCRN_RELEASE 单独编一份
 --no-dll          禁用 dll_import（安全沙箱）
 语言速览
 完整语法见 语法库.txt。
@@ -163,7 +163,7 @@ end
                               └───────────────┘              └───────────────────┘
 关键模块
 文件	职责	
-ecl.py	CLI 入口：REPL / run / compile / dump / load	
+pcrn.py	CLI 入口：REPL / run / compile / dump / load	
 token_parse.py	词法分析：插值字符串、代码字符串、进制字面量	
 ast_parse.py	递归下降语法分析，生成 AST	
 checker.py	静态检查：作用域/类型/常量/重载/match 规则	
@@ -173,21 +173,21 @@ vm.py	字节码虚拟机：标签跳转、异常表、with 栈展开
 interpreter.py	解释器：内置函数、运算、属性、调用分发	
 asm.py	IR → MASM 汇编（Windows x64 ABI，无 CRT）	
 runtime.c	无 CRT 运行时：值系统、BigInt、字典、异常、DLL 调用	
-setjmp.asm	setjmp/longjmp + ecl_invoke 动态 DLL 调用	
-dl.py	.eclc 二进制/文本缓存序列化，SHA-256 校验	
+setjmp.asm	setjmp/longjmp + pcrn_invoke 动态 DLL 调用	
+dl.py	.pcrnc 二进制/文本缓存序列化，SHA-256 校验	
 dll_support.py	解释器侧 ctypes DLL 支持、struct 布局	
 struct_layout.py	struct 编译期布局计算（C 对齐规则）	
 class_and_vars.py	AST 节点定义 + I64/I32/NULL/UNKNOWN 等核心值类型	
-编译缓存（.eclc）
-缓存文件格式：magic(ECLC) + IR 版本 + aot 标志 + 源码 SHA-256 + IR + 异常表。
+编译缓存（.pcrnc）
+缓存文件格式：magic(PCRN) + IR 版本 + aot 标志 + 源码 SHA-256 + IR + 异常表。
 失效策略：
 源码内容 hash 不匹配 → 重编
 源文件或被 import 的模块文件 mtime 比缓存新 → 重编
 缓存损坏 / 版本不匹配 → 重编
 调试工作流：
-ecl dump test.run.eclc -o ir.txt        # 导出 IR 文本
+pcrn dump test.run.pcrnc -o ir.txt        # 导出 IR 文本
 # 手动编辑 ir.txt
-ecl load ir.txt -o test.run.eclc        # 重建缓存后 run
+pcrn load ir.txt -o test.run.pcrnc        # 重建缓存后 run
 AOT 工具链要求
 目标	需要	
 --target asm	无（纯文本输出）	
@@ -206,7 +206,7 @@ DLL 导出首次调用时执行模块初始化
 fallback
 struct 双实现：编译期 Python 布局计算（struct_layout.py）与运行时 C 布局
 解析（runtime.c 的 DllLayout），两边遵循同一套 C 对齐规则
-DLL 调用细节正确：浮点参数走 xmm 寄存器（ecl_invoke 的 types 位标记）、
-浮点返回值从 ecl_xmm0_result 读、结构体按尺寸决定走寄存器还是指针
+DLL 调用细节正确：浮点参数走 xmm 寄存器（pcrn_invoke 的 types 位标记）、
+浮点返回值从 pcrn_xmm0_result 读、结构体按尺寸决定走寄存器还是指针
 许可
 见项目 LICENSE 文件。

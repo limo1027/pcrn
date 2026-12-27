@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ECL - Easy Control Language</title>
+    <title>pcrn - Readable Native, Python and C</title>
     <link rel="icon" type="image/png" href="icon.png">
     <style>
         :root {
@@ -254,9 +254,9 @@
 <body>
     <div class="container">
         <header>
-            <img src="icon.png" alt="ECL Icon" class="app-icon">
-            <h1>ECL</h1>
-            <div class="tagline">简单, 兼容, 极致 —— Easy Control Language</div>
+            <img src="icon.png" alt="pcrn Icon" class="app-icon">
+            <h1>pcrn</h1>
+            <div class="tagline">简单, 兼容, 极致 —— Readable Native, Python and C</div>
             <div class="badges">
                 <div class="badge"><span>0.2.3</span> 当前版本</div>
                 <div class="badge"><span>原生</span> AOT 编译</div>
@@ -281,7 +281,7 @@
             </div>
         </div>
 
-        <h2 class="section-title">为什么选择 ECL？</h2>
+        <h2 class="section-title">为什么选择 pcrn？</h2>
         <p class="section-desc">用极致的设计，平衡底层的控制力与高层的开发效率。</p>
         <div class="features">
             <div class="feature">
@@ -381,7 +381,7 @@ def add(a, b):
 """
 @@py_py(code)      # 脱糖为 py_py().__exec__(code)，副作用为输出
 
-# 想在 ECL 里拿结果？让 Python 把结果写回约定变量，
+# 想在 pcrn 里拿结果？让 Python 把结果写回约定变量，
 # 或自己在类里实现 __exec__ 暴露返回值。</code></pre>
         </div>
 
@@ -412,7 +412,7 @@ print(max2(2.5, 1.5))    # 特化为 max2__float</code></pre>
             <thead>
                 <tr>
                     <th>特性</th>
-                    <th>ECL 写法</th>
+                    <th>pcrn 写法</th>
                     <th>说明</th>
                 </tr>
             </thead>
@@ -481,19 +481,19 @@ print(max2(2.5, 1.5))    # 特化为 max2__float</code></pre>
                 </div>
             </div>
             <pre><code># 运行脚本
-python main.py run example/hello.ecl
+python main.py run example/hello.pcrn
 
 # 编译为原生的 35.0 KB (35,840 字节) 独立 exe
-python main.py compile example/hello.ecl --target exe
+python main.py compile example/hello.pcrn --target exe
 
 # 编译为 C ABI 兼容的动态库
-python main.py compile example/lib.ecl --target dll
+python main.py compile example/lib.pcrn --target dll
 
 # 只生成汇编，不汇编不链接
-python main.py compile example/hello.ecl --target asm
+python main.py compile example/hello.pcrn --target asm
 
 # 可选：release 模式去掉行列号，体积/速度略优
-python main.py compile example/hello.ecl --target exe --release</code></pre>
+python main.py compile example/hello.pcrn --target exe --release</code></pre>
         </div>
 
         <h2 class="section-title">当前状态与路线</h2>
@@ -521,7 +521,7 @@ python main.py compile example/hello.ecl --target exe --release</code></pre>
         </div>
 
         <footer>
-            &copy; 2026 ECL Project. Built with extreme minimalism. · ECL 0.2.3
+            &copy; 2026 pcrn Project. Built with extreme minimalism. · pcrn 0.2.3
         </footer>
     </div>
 </body>

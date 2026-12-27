@@ -5,7 +5,7 @@
 !clang-cl.exe
 __pycache__/
 *.pyc
-*.eclc
+*.pcrnc
 *.def
 *.dll
 *.lib

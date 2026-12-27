@@ -1,9 +1,9 @@
-// runtime.c — ECL 运行时库（无 CRT，支持 BigInt）
+// runtime.c — pcrn 运行时库（无 CRT，支持 BigInt）
 // 值语义：a <- b 深拷贝（每个变量独占一份数据）；无 CoW / 无引用计数 / 无 GC。
 // 生命周期由程序员显式 free 或进程退出回收。
 // 编译: clang-cl /c /Od /GS- /Gy /nologo /Zl /utf-8 -fno-builtin runtime.c
 
-#include "ecl_stdint.h"
+#include "pcrn_stdint.h"
 
 // ============================================================
 // Windows API
@@ -472,23 +472,23 @@ typedef struct {
     uint32_t *limbs;
     size_t len;
     size_t cap;
-} EclBigInt;
+} PcrnBigInt;
 
-static void bi_init(EclBigInt *a) {
+static void bi_init(PcrnBigInt *a) {
     a->sign = 0; a->limbs = NULL; a->len = 0; a->cap = 0;
 }
-static void bi_reserve(EclBigInt *a, size_t need) {
+static void bi_reserve(PcrnBigInt *a, size_t need) {
     if (a->cap >= need) return;
     size_t new_cap = a->cap ? a->cap : 4;
     while (new_cap < need) new_cap *= 2;
     a->limbs = (uint32_t*)no_crt_realloc(a->limbs, a->cap * sizeof(uint32_t), new_cap * sizeof(uint32_t));
     a->cap = new_cap;
 }
-static void bi_normalize(EclBigInt *a) {
+static void bi_normalize(PcrnBigInt *a) {
     while (a->len > 0 && a->limbs[a->len - 1] == 0) a->len--;
     if (a->len == 0) a->sign = 0;
 }
-static void bi_set_u64(EclBigInt *a, uint64_t v) {
+static void bi_set_u64(PcrnBigInt *a, uint64_t v) {
     if (v == 0) { a->len = 0; a->sign = 0; return; }
     a->len = 0;
     while (v) {
@@ -498,7 +498,7 @@ static void bi_set_u64(EclBigInt *a, uint64_t v) {
     }
     a->sign = 1;
 }
-static void bi_set_i64(EclBigInt *a, int64_t v) {
+static void bi_set_i64(PcrnBigInt *a, int64_t v) {
     if (v == 0) { bi_set_u64(a, 0); return; }
     if (v > 0) bi_set_u64(a, (uint64_t)v);
     else {
@@ -513,7 +513,7 @@ static int cmp_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn) {
     }
     return 0;
 }
-static void add_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, EclBigInt *out) {
+static void add_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, PcrnBigInt *out) {
     const uint32_t *lo = an >= bn ? a : b;
     const uint32_t *sh = an >= bn ? b : a;
     size_t ln = an >= bn ? an : bn;
@@ -531,7 +531,7 @@ static void add_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, 
     if (carry) out->limbs[out->len++] = (uint32_t)carry;
     out->sign = 1;
 }
-static void sub_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, EclBigInt *out) {
+static void sub_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, PcrnBigInt *out) {
     bi_reserve(out, an);
     uint64_t borrow = 0;
     for (size_t i = 0; i < an; i++) {
@@ -544,7 +544,7 @@ static void sub_mag(const uint32_t *a, size_t an, const uint32_t *b, size_t bn, 
     out->len = an;
     out->sign = 1;
 }
-static void bi_add(EclBigInt *out, const EclBigInt *a, const EclBigInt *b) {
+static void bi_add(PcrnBigInt *out, const PcrnBigInt *a, const PcrnBigInt *b) {
     if (a->sign == 0) { *out = *b; return; }
     if (b->sign == 0) { *out = *a; return; }
     if (a->sign == b->sign) {
@@ -558,7 +558,7 @@ static void bi_add(EclBigInt *out, const EclBigInt *a, const EclBigInt *b) {
     }
     bi_normalize(out);
 }
-static void bi_mul(EclBigInt *out, const EclBigInt *a, const EclBigInt *b) {
+static void bi_mul(PcrnBigInt *out, const PcrnBigInt *a, const PcrnBigInt *b) {
     if (a->sign == 0 || b->sign == 0) { out->len = 0; out->sign = 0; return; }
     size_t rn = a->len + b->len;
     bi_reserve(out, rn + 2);
@@ -583,9 +583,9 @@ static void bi_mul(EclBigInt *out, const EclBigInt *a, const EclBigInt *b) {
     bi_normalize(out);
 }
 
-static char* bi_to_dec(const EclBigInt *a) {
+static char* bi_to_dec(const PcrnBigInt *a) {
     if (a->sign == 0) return my_strdup("0");
-    EclBigInt tmp;
+    PcrnBigInt tmp;
     bi_init(&tmp);
     bi_reserve(&tmp, a->len);
     for (size_t i = 0; i < a->len; i++) {
@@ -680,14 +680,14 @@ typedef struct {
     };
 } Value;
 
-typedef struct EclBuffer { unsigned char* data; int64_t size; } EclBuffer;
+typedef struct PcrnBuffer { unsigned char* data; int64_t size; } PcrnBuffer;
 
-typedef struct EclStruct {
+typedef struct PcrnStruct {
     char* type_name;
     unsigned char* data;
     int64_t size;
     int owned;
-} EclStruct;
+} PcrnStruct;
 
 static void print_value_inner(Value* v, int quote_str);
 static void write_str(const char* s, int64_t len);
@@ -768,7 +768,7 @@ Value* get_var_slot(const char* name) {
             }
         }
     }
-    // 内建类型对象：ECL 程序把 str/int/... 当值传（如 dataclass 工厂），
+    // 内建类型对象：pcrn 程序把 str/int/... 当值传（如 dataclass 工厂），
     // 解释器里它们是预置类型；这里按同样语义特批，避免落进
     // VAL_UNKNOWN 兜底槽导致 type() 渲染成 unknown。
     {
@@ -781,7 +781,7 @@ Value* get_var_slot(const char* name) {
             if (my_strcmp(name, type_names[i]) == 0) {
                 Value* v = alloc_value();
                 // 用 VAL_EXCLASS（只带名字，渲染/比较/is 全按名字走），
-                // 不用 VAL_CLASS（要求完整 EclClass 方法表，造假会崩）
+                // 不用 VAL_CLASS（要求完整 PcrnClass 方法表，造假会崩）
                 v->tag = VAL_EXCLASS;
                 v->s = my_strdup(type_names[i]);
                 return v;
@@ -818,44 +818,44 @@ Value* runtime_deref(Value* slot) {
 // ============================================================
 
 
-// ★ 前置声明：EclMethod.captures 和 EclFunction.captures 用到 EclDict*，
-//   而 EclDict 定义在后面。指针只需名字，不需完整定义。
-typedef struct EclDict EclDict;
+// ★ 前置声明：PcrnMethod.captures 和 PcrnFunction.captures 用到 PcrnDict*，
+//   而 PcrnDict 定义在后面。指针只需名字，不需完整定义。
+typedef struct PcrnDict PcrnDict;
 
-typedef struct EclSig {
+typedef struct PcrnSig {
     int64_t count;
     const char** names;
     const char** types;
     int64_t varargs_index;
     int64_t kwargs_index;
-} EclSig;
+} PcrnSig;
 
-typedef struct EclMethod {
+typedef struct PcrnMethod {
     char* name;
     void* code;
     int nparams;
-    EclSig* sig;
+    PcrnSig* sig;
     Value* defaults;
-    struct EclMethod* next;
-    EclDict* captures;   // ★ 现在合法了
-} EclMethod;
+    struct PcrnMethod* next;
+    PcrnDict* captures;   // ★ 现在合法了
+} PcrnMethod;
 
 
-typedef struct EclClass { char* name; EclMethod* methods; struct EclClass** bases; int base_count; char* exc_bases[8]; int exc_base_count; } EclClass;
-typedef struct EclAttr { char* name; Value value; struct EclAttr* next; } EclAttr;
-typedef struct EclInstance { EclClass* cls; EclAttr* attrs; } EclInstance;
-typedef struct EclBoundMethod { EclInstance* self; EclMethod* m; void* builtin; Value self_val; } EclBoundMethod;
-typedef struct EclExc { char* type; char* msg; } EclExc;
-typedef struct EclBaseProxy { EclInstance* inst; EclClass* base; } EclBaseProxy;
-typedef struct EclCode { void* code; } EclCode;
-typedef void (*EclFuncPtr)(Value* result, Value** args, int argc);
+typedef struct PcrnClass { char* name; PcrnMethod* methods; struct PcrnClass** bases; int base_count; char* exc_bases[8]; int exc_base_count; } PcrnClass;
+typedef struct PcrnAttr { char* name; Value value; struct PcrnAttr* next; } PcrnAttr;
+typedef struct PcrnInstance { PcrnClass* cls; PcrnAttr* attrs; } PcrnInstance;
+typedef struct PcrnBoundMethod { PcrnInstance* self; PcrnMethod* m; void* builtin; Value self_val; } PcrnBoundMethod;
+typedef struct PcrnExc { char* type; char* msg; } PcrnExc;
+typedef struct PcrnBaseProxy { PcrnInstance* inst; PcrnClass* base; } PcrnBaseProxy;
+typedef struct PcrnCode { void* code; } PcrnCode;
+typedef void (*PcrnFuncPtr)(Value* result, Value** args, int argc);
 
-typedef struct EclList { int64_t len, cap; Value* items; } EclList;
-typedef struct EclDictEntry { Value key; Value val; struct EclDictEntry* next; struct EclDictEntry* order_next; } EclDictEntry;
-typedef struct EclDict { int64_t size; int64_t bucket_count; EclDictEntry** buckets; EclDictEntry* head; EclDictEntry* tail; } EclDict;
+typedef struct PcrnList { int64_t len, cap; Value* items; } PcrnList;
+typedef struct PcrnDictEntry { Value key; Value val; struct PcrnDictEntry* next; struct PcrnDictEntry* order_next; } PcrnDictEntry;
+typedef struct PcrnDict { int64_t size; int64_t bucket_count; PcrnDictEntry** buckets; PcrnDictEntry* head; PcrnDictEntry* tail; } PcrnDict;
 
 // 内建容器迭代器：kind 0=list/tuple，1=str，2=dict(键)，3=buffer
-typedef struct EclIter { int64_t kind; Value source; int64_t index; } EclIter;
+typedef struct PcrnIter { int64_t kind; Value source; int64_t index; } PcrnIter;
 
 // ============================================================
 // 前置声明
@@ -866,7 +866,7 @@ static int64_t dll_to_int(Value* v);
 static double dll_to_double(Value* v);
 static char* dll_utf16_to_utf8(const wchar_t* w);
 static wchar_t* dll_utf8_to_utf16(const char* s);
-static void invoke_method(Value* out, EclMethod* m, EclInstance* self,
+static void invoke_method(Value* out, PcrnMethod* m, PcrnInstance* self,
                           Value** args, int argc, Value* kwd);
 
 void runtime_shutdown(void);
@@ -887,7 +887,7 @@ static unsigned int value_hash(Value v) {
         }
         case VAL_STR: return hash_str(v.s);
         case VAL_NULL: case VAL_NONE: case VAL_UNKNOWN: return 0;        case VAL_TUPLE: {
-            EclList* l = (EclList*)v.ptr;
+            PcrnList* l = (PcrnList*)v.ptr;
             unsigned int h = 2166136261u;
             for (int64_t i = 0; i < l->len; i++) {
                 h = (h ^ value_hash(l->items[i])) * 16777619u;
@@ -910,8 +910,8 @@ static int value_eq_raw(Value a, Value b) {
         case VAL_NULL: case VAL_NONE: case VAL_UNKNOWN: return 1;
         case VAL_LIST:
         case VAL_TUPLE: {
-            EclList* x = (EclList*)a.ptr;
-            EclList* y = (EclList*)b.ptr;
+            PcrnList* x = (PcrnList*)a.ptr;
+            PcrnList* y = (PcrnList*)b.ptr;
             if (x->len != y->len) return 0;
             for (int64_t i = 0; i < x->len; i++) {
                 if (!value_eq_raw(x->items[i], y->items[i])) return 0;
@@ -922,32 +922,32 @@ static int value_eq_raw(Value a, Value b) {
     }
 }
 
-static EclDict* dict_new() {
-    EclDict* d = (EclDict*)no_crt_alloc(sizeof(EclDict));
+static PcrnDict* dict_new() {
+    PcrnDict* d = (PcrnDict*)no_crt_alloc(sizeof(PcrnDict));
     d->size = 0;
     d->bucket_count = DICT_INIT_BUCKETS;
-    d->buckets = (EclDictEntry**)no_crt_alloc(DICT_INIT_BUCKETS * sizeof(EclDictEntry*));
-    memset(d->buckets, 0, DICT_INIT_BUCKETS * sizeof(EclDictEntry*));
+    d->buckets = (PcrnDictEntry**)no_crt_alloc(DICT_INIT_BUCKETS * sizeof(PcrnDictEntry*));
+    memset(d->buckets, 0, DICT_INIT_BUCKETS * sizeof(PcrnDictEntry*));
     d->head = 0;
     d->tail = 0;
     return d;
 }
-static EclDictEntry* dict_find(EclDict* d, Value key) {
+static PcrnDictEntry* dict_find(PcrnDict* d, Value key) {
     unsigned int h = value_hash(key) % (unsigned int)d->bucket_count;
-    EclDictEntry* e = d->buckets[h];
+    PcrnDictEntry* e = d->buckets[h];
     while (e) {
         if (value_eq_raw(e->key, key)) return e;
         e = e->next;
     }
     return 0;
 }
-static void dict_rehash(EclDict* d, int64_t new_count) {
-    EclDictEntry** new_buckets = (EclDictEntry**)no_crt_alloc(new_count * sizeof(EclDictEntry*));
-    memset(new_buckets, 0, new_count * sizeof(EclDictEntry*));
+static void dict_rehash(PcrnDict* d, int64_t new_count) {
+    PcrnDictEntry** new_buckets = (PcrnDictEntry**)no_crt_alloc(new_count * sizeof(PcrnDictEntry*));
+    memset(new_buckets, 0, new_count * sizeof(PcrnDictEntry*));
     for (int64_t i = 0; i < d->bucket_count; i++) {
-        EclDictEntry* e = d->buckets[i];
+        PcrnDictEntry* e = d->buckets[i];
         while (e) {
-            EclDictEntry* next = e->next;
+            PcrnDictEntry* next = e->next;
             unsigned int h = value_hash(e->key) % (unsigned int)new_count;
             e->next = new_buckets[h];
             new_buckets[h] = e;
@@ -957,19 +957,19 @@ static void dict_rehash(EclDict* d, int64_t new_count) {
     d->buckets = new_buckets;
     d->bucket_count = new_count;
 }
-static void dict_put_raw(EclDict* d, Value key, Value val) {
+static void dict_put_raw(PcrnDict* d, Value key, Value val) {
     if (d->size * 4 > d->bucket_count * 3) {
         dict_rehash(d, d->bucket_count * 2);
     }
     unsigned int h = value_hash(key) % (unsigned int)d->bucket_count;
-    for (EclDictEntry* e = d->buckets[h]; e; e = e->next) {
+    for (PcrnDictEntry* e = d->buckets[h]; e; e = e->next) {
         if (value_eq_raw(e->key, key)) {
             // 元素由容器独占（调用方已克隆/移交），直接覆盖旧值。
             e->val = val;
             return;
         }
     }
-    EclDictEntry* e = (EclDictEntry*)no_crt_alloc(sizeof(EclDictEntry));
+    PcrnDictEntry* e = (PcrnDictEntry*)no_crt_alloc(sizeof(PcrnDictEntry));
     e->key = key; e->val = val;
     e->next = d->buckets[h];
     d->buckets[h] = e;
@@ -979,12 +979,12 @@ static void dict_put_raw(EclDict* d, Value key, Value val) {
     d->size++;
 }
 
-static EclList* list_new() {
-    EclList* l = (EclList*)no_crt_alloc(sizeof(EclList));
+static PcrnList* list_new() {
+    PcrnList* l = (PcrnList*)no_crt_alloc(sizeof(PcrnList));
     l->len = 0; l->cap = 0; l->items = 0;
     return l;
 }
-static void list_reserve(EclList* l, int64_t need) {
+static void list_reserve(PcrnList* l, int64_t need) {
     if (need <= l->cap) return;
     int64_t nc = l->cap ? l->cap * 2 : 8;
     while (nc < need) nc *= 2;
@@ -993,12 +993,12 @@ static void list_reserve(EclList* l, int64_t need) {
     no_crt_free(l->items);
     l->items = ni; l->cap = nc;
 }
-static void list_push_raw(EclList* l, Value v) {
+static void list_push_raw(PcrnList* l, Value v) {
     list_reserve(l, l->len + 1);
     l->items[l->len++] = v;
 }
 // 把 str 按 UTF-8 码点拆成单字符 str 追加到 list（len/下标/迭代一致）
-static void push_str_chars(EclList* l, const char* s) {
+static void push_str_chars(PcrnList* l, const char* s) {
     const char* p = s;
     while (*p) {
         int len = utf8_seq_len(p);
@@ -1015,29 +1015,29 @@ static void push_str_chars(EclList* l, const char* s) {
 static Value value_clone(Value* src) {
     Value v = *src;
     if (v.tag == VAL_LIST || v.tag == VAL_TUPLE) {
-        EclList* old = (EclList*)v.ptr;
-        EclList* out = list_new();
+        PcrnList* old = (PcrnList*)v.ptr;
+        PcrnList* out = list_new();
         for (int64_t i = 0; i < old->len; i++) {
             Value item = value_clone(&old->items[i]);
             list_push_raw(out, item);
         }
         v.ptr = out;
     } else if (v.tag == VAL_DICT) {
-        EclDict* old = (EclDict*)v.ptr;
-        EclDict* out = dict_new();
-        for (EclDictEntry* e = old->head; e; e = e->order_next) {
+        PcrnDict* old = (PcrnDict*)v.ptr;
+        PcrnDict* out = dict_new();
+        for (PcrnDictEntry* e = old->head; e; e = e->order_next) {
             Value key = value_clone(&e->key);
             Value val = value_clone(&e->val);
             dict_put_raw(out, key, val);
         }
         v.ptr = out;
     } else if (v.tag == VAL_INSTANCE) {
-        EclInstance* old = (EclInstance*)v.ptr;
-        EclInstance* out = (EclInstance*)no_crt_alloc(sizeof(EclInstance));
+        PcrnInstance* old = (PcrnInstance*)v.ptr;
+        PcrnInstance* out = (PcrnInstance*)no_crt_alloc(sizeof(PcrnInstance));
         out->cls = old->cls;
         out->attrs = 0;
-        for (EclAttr* a = old->attrs; a; a = a->next) {
-            EclAttr* na = (EclAttr*)no_crt_alloc(sizeof(EclAttr));
+        for (PcrnAttr* a = old->attrs; a; a = a->next) {
+            PcrnAttr* na = (PcrnAttr*)no_crt_alloc(sizeof(PcrnAttr));
             na->name = a->name;
             na->value = value_clone(&a->value);
             na->next = out->attrs;
@@ -1045,8 +1045,8 @@ static Value value_clone(Value* src) {
         }
         v.ptr = out;
     } else if (v.tag == VAL_BIGINT) {
-        EclBigInt* old = (EclBigInt*)v.ptr;
-        EclBigInt* out = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* old = (PcrnBigInt*)v.ptr;
+        PcrnBigInt* out = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(out);
         out->sign = old->sign;
         out->len = old->len;
@@ -1057,15 +1057,15 @@ static Value value_clone(Value* src) {
     } else if (v.tag == VAL_STR) {
         v.s = my_strdup(v.s);
     } else if (v.tag == VAL_BUFFER) {
-        EclBuffer* old = (EclBuffer*)v.ptr;
-        EclBuffer* out = (EclBuffer*)no_crt_alloc(sizeof(EclBuffer));
+        PcrnBuffer* old = (PcrnBuffer*)v.ptr;
+        PcrnBuffer* out = (PcrnBuffer*)no_crt_alloc(sizeof(PcrnBuffer));
         out->size = old->size;
         out->data = (unsigned char*)no_crt_alloc((size_t)old->size);
         memcpy(out->data, old->data, (uint64_t)old->size);
         v.ptr = out;
     } else if (v.tag == VAL_STRUCT) {
-        EclStruct* old = (EclStruct*)v.ptr;
-        EclStruct* out = (EclStruct*)no_crt_alloc(sizeof(EclStruct));
+        PcrnStruct* old = (PcrnStruct*)v.ptr;
+        PcrnStruct* out = (PcrnStruct*)no_crt_alloc(sizeof(PcrnStruct));
         out->type_name = my_strdup(old->type_name);
         out->size = old->size;
         out->data = (unsigned char*)no_crt_alloc((size_t)old->size);
@@ -1087,18 +1087,18 @@ static Value value_clone(Value* src) {
 static void value_destroy(Value* v) {
     if (!v) return;
     if (v->tag == VAL_LIST || v->tag == VAL_TUPLE) {
-        EclList* l = (EclList*)v->ptr;
+        PcrnList* l = (PcrnList*)v->ptr;
         if (!l) return;
         for (int64_t i = 0; i < l->len; i++) value_destroy(&l->items[i]);
         no_crt_free(l->items);
         no_crt_free(l);
     } else if (v->tag == VAL_DICT) {
-        EclDict* d = (EclDict*)v->ptr;
+        PcrnDict* d = (PcrnDict*)v->ptr;
         if (!d) return;
         for (int64_t b = 0; b < d->bucket_count; b++) {
-            EclDictEntry* e = d->buckets[b];
+            PcrnDictEntry* e = d->buckets[b];
             while (e) {
-                EclDictEntry* next = e->next;
+                PcrnDictEntry* next = e->next;
                 value_destroy(&e->key);
                 value_destroy(&e->val);
                 no_crt_free(e);
@@ -1108,31 +1108,31 @@ static void value_destroy(Value* v) {
         no_crt_free(d->buckets);
         no_crt_free(d);
     } else if (v->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)v->ptr;
+        PcrnInstance* inst = (PcrnInstance*)v->ptr;
         if (!inst) return;
-        EclAttr* a = inst->attrs;
+        PcrnAttr* a = inst->attrs;
         while (a) {
-            EclAttr* next = a->next;
+            PcrnAttr* next = a->next;
             value_destroy(&a->value);
             no_crt_free(a);
             a = next;
         }
         no_crt_free(inst);
     } else if (v->tag == VAL_BIGINT) {
-        EclBigInt* bi = (EclBigInt*)v->ptr;
+        PcrnBigInt* bi = (PcrnBigInt*)v->ptr;
         if (!bi) return;
         no_crt_free(bi->limbs);
         no_crt_free(bi);
     } else if (v->tag == VAL_STR) {
         no_crt_free(v->s);
     } else if (v->tag == VAL_BUFFER) {
-        EclBuffer* b = (EclBuffer*)v->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)v->ptr;
         if (b) {
             no_crt_free(b->data);
             no_crt_free(b);
         }
     } else if (v->tag == VAL_STRUCT) {
-        EclStruct* s = (EclStruct*)v->ptr;
+        PcrnStruct* s = (PcrnStruct*)v->ptr;
         if (s) {
             if (s->owned) no_crt_free(s->data);
             no_crt_free(s->type_name);
@@ -1176,22 +1176,22 @@ static int is_dunder(const char* s) {
     int64_t n = my_strlen(s);
     return n >= 4 && s[0] == '_' && s[1] == '_' && s[n-1] == '_' && s[n-2] == '_';
 }
-static EclMethod* find_method(EclClass* cls, const char* name) {
+static PcrnMethod* find_method(PcrnClass* cls, const char* name) {
     if (!cls) return 0;
-    for (EclMethod* m = cls->methods; m; m = m->next)
+    for (PcrnMethod* m = cls->methods; m; m = m->next)
         if (my_strcmp(m->name, name) == 0) return m;
     for (int i = 0; i < cls->base_count; i++) {
-        EclMethod* found = find_method(cls->bases[i], name);
+        PcrnMethod* found = find_method(cls->bases[i], name);
         if (found) return found;
     }
     return 0;
 }
-static EclAttr* find_attr(EclInstance* inst, const char* name) {
-    for (EclAttr* a = inst->attrs; a; a = a->next) if (my_strcmp(a->name, name) == 0) return a;
+static PcrnAttr* find_attr(PcrnInstance* inst, const char* name) {
+    for (PcrnAttr* a = inst->attrs; a; a = a->next) if (my_strcmp(a->name, name) == 0) return a;
     return 0;
 }
-static EclBoundMethod* make_bound(EclInstance* self, EclMethod* m) {
-    EclBoundMethod* bm = (EclBoundMethod*)no_crt_alloc(sizeof(EclBoundMethod));
+static PcrnBoundMethod* make_bound(PcrnInstance* self, PcrnMethod* m) {
+    PcrnBoundMethod* bm = (PcrnBoundMethod*)no_crt_alloc(sizeof(PcrnBoundMethod));
     bm->self = self; bm->m = m; bm->builtin = 0;
     return bm;
 }
@@ -1259,7 +1259,7 @@ static void print_value_inner(Value* v, int quote_str) {
         break;
     case VAL_BUFFER: {
         char b[40];
-        int k = itoa10(((EclBuffer*)v->ptr)->size, b);
+        int k = itoa10(((PcrnBuffer*)v->ptr)->size, b);
         write_str("<buffer ", 8);
         write_str(b, k);
         write_str(">", 1);
@@ -1269,7 +1269,7 @@ static void print_value_inner(Value* v, int quote_str) {
         write_str("<iterator>", 10);
         break;
     case VAL_STRUCT: {
-        const char* n = ((EclStruct*)v->ptr)->type_name;
+        const char* n = ((PcrnStruct*)v->ptr)->type_name;
         write_str("<", 1);
         write_str(n, my_strlen(n));
         write_str(">", 1);
@@ -1295,7 +1295,7 @@ static void print_value_inner(Value* v, int quote_str) {
         break;
     case VAL_EXC: {
         // 和解释器一致：异常对象 str() 得到 "类型: 消息"
-        EclExc* e = (EclExc*)v->ptr;
+        PcrnExc* e = (PcrnExc*)v->ptr;
         if (e->type && e->type[0]) {
             write_str(e->type, my_strlen(e->type));
             if (e->msg && e->msg[0]) {
@@ -1308,7 +1308,7 @@ static void print_value_inner(Value* v, int quote_str) {
         break;
     }
     case VAL_BASEPROXY: {
-        EclBaseProxy* p = (EclBaseProxy*)v->ptr;
+        PcrnBaseProxy* p = (PcrnBaseProxy*)v->ptr;
         write_str("<base ", 6);
         write_str(p->base->name, my_strlen(p->base->name));
         write_str(">", 1);
@@ -1324,20 +1324,20 @@ static void print_value_inner(Value* v, int quote_str) {
         write_str("<function>", 10);
         break;
     case VAL_BIGINT: {
-        char* s = bi_to_dec((EclBigInt*)v->ptr);
+        char* s = bi_to_dec((PcrnBigInt*)v->ptr);
         write_str(s, my_strlen(s));
         break;
     }
     case VAL_CLASS: {
-        EclClass* c = (EclClass*)v->ptr;
+        PcrnClass* c = (PcrnClass*)v->ptr;
         write_str("<class ", 7);
         write_str(c->name, my_strlen(c->name));
         write_str(">", 1);
         break;
     }
     case VAL_INSTANCE: {
-        EclInstance* inst = (EclInstance*)v->ptr;
-        EclMethod* m = find_method(inst->cls, "__str__");
+        PcrnInstance* inst = (PcrnInstance*)v->ptr;
+        PcrnMethod* m = find_method(inst->cls, "__str__");
         if (m) {
             Value r;
             // 走 invoke_method：__str__ 可能有闭包捕获（如 dataclass），
@@ -1348,7 +1348,7 @@ static void print_value_inner(Value* v, int quote_str) {
         }
         {
             // 没定义 __str__：如果调过基类异常的 __init__，用它记下的文本
-            EclAttr* txt = find_attr(inst, "__exc_text__");
+            PcrnAttr* txt = find_attr(inst, "__exc_text__");
             if (txt && txt->value.tag == VAL_STR && txt->value.s) {
                 write_str(txt->value.s, my_strlen(txt->value.s));
                 break;
@@ -1363,7 +1363,7 @@ static void print_value_inner(Value* v, int quote_str) {
         write_str("<bound method>", 14);
         break;
     case VAL_LIST: {
-        EclList* l = (EclList*)v->ptr;
+        PcrnList* l = (PcrnList*)v->ptr;
         write_str("[", 1);
         for (int64_t i = 0; i < l->len; i++) {
             if (i) write_str(", ", 2);
@@ -1373,7 +1373,7 @@ static void print_value_inner(Value* v, int quote_str) {
         break;
     }
     case VAL_TUPLE: {
-        EclList* l = (EclList*)v->ptr;
+        PcrnList* l = (PcrnList*)v->ptr;
         write_str("(", 1);
         for (int64_t i = 0; i < l->len; i++) {
             if (i) write_str(", ", 2);
@@ -1384,10 +1384,10 @@ static void print_value_inner(Value* v, int quote_str) {
         break;
     }
     case VAL_DICT: {
-        EclDict* d = (EclDict*)v->ptr;
+        PcrnDict* d = (PcrnDict*)v->ptr;
         write_str("{", 1);
         int first = 1;
-        for (EclDictEntry* e = d->head; e; e = e->order_next) {
+        for (PcrnDictEntry* e = d->head; e; e = e->order_next) {
             if (!first) write_str(", ", 2);
             first = 0;
             print_value_inner(&e->key, 1);
@@ -1424,7 +1424,7 @@ int64_t runtime_truthy(Value* v) {
         case VAL_STR:
             return v->s && v->s[0] != '\0';
         case VAL_BUFFER:
-            return ((EclBuffer*)v->ptr)->size != 0;
+            return ((PcrnBuffer*)v->ptr)->size != 0;
         case VAL_STRUCT:
             return 1;
         case VAL_WSTR:
@@ -1436,13 +1436,13 @@ int64_t runtime_truthy(Value* v) {
         case VAL_UNKNOWN:
             return 0;
         case VAL_LIST:
-            return ((EclList*)v->ptr)->len != 0;
+            return ((PcrnList*)v->ptr)->len != 0;
         case VAL_TUPLE:
-            return ((EclList*)v->ptr)->len != 0;
+            return ((PcrnList*)v->ptr)->len != 0;
         case VAL_DICT:
-            return ((EclDict*)v->ptr)->size != 0;
+            return ((PcrnDict*)v->ptr)->size != 0;
         case VAL_BIGINT:
-            return ((EclBigInt*)v->ptr)->len != 0;
+            return ((PcrnBigInt*)v->ptr)->len != 0;
         default:
             return 1;
     }
@@ -1452,8 +1452,8 @@ int64_t runtime_truthy(Value* v) {
 // ============================================================
 // BigInt 工具
 // ============================================================
-static EclBigInt* make_big_i64(int64_t v) {
-    EclBigInt* b = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+static PcrnBigInt* make_big_i64(int64_t v) {
+    PcrnBigInt* b = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
     bi_init(b); bi_set_i64(b, v);
     return b;
 }
@@ -1461,16 +1461,16 @@ static EclBigInt* make_big_i64(int64_t v) {
 void runtime_bigint_from_dec(Value* out, const char* digits) {
     int neg = 0;
     if (*digits == '-') { neg = 1; digits++; }
-    EclBigInt* acc = make_big_i64(0);
-    EclBigInt* ten = make_big_i64(10);
+    PcrnBigInt* acc = make_big_i64(0);
+    PcrnBigInt* ten = make_big_i64(10);
     while (*digits) {
         int d = *digits - '0';
         if (d < 0 || d > 9) { digits++; continue; }
-        EclBigInt* t1 = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* t1 = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(t1);
         bi_mul(t1, acc, ten);
-        EclBigInt* dv = make_big_i64(d);
-        EclBigInt* t2 = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* dv = make_big_i64(d);
+        PcrnBigInt* t2 = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(t2);
         bi_add(t2, t1, dv);
         acc = t2;
@@ -1480,11 +1480,11 @@ void runtime_bigint_from_dec(Value* out, const char* digits) {
     out->tag = VAL_BIGINT;
     out->ptr = acc;
 }
-static EclBigInt* make_big_from_val(Value* v) {
-    EclBigInt* b = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+static PcrnBigInt* make_big_from_val(Value* v) {
+    PcrnBigInt* b = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
     bi_init(b);
     if (v->tag == VAL_BIGINT) {
-        EclBigInt* src = (EclBigInt*)v->ptr;
+        PcrnBigInt* src = (PcrnBigInt*)v->ptr;
         bi_reserve(b, src->len);
         for (size_t i = 0; i < src->len; i++) b->limbs[i] = src->limbs[i];
         b->len = src->len;
@@ -1510,7 +1510,7 @@ void runtime_to_bi(Value* result, Value* v) {
         *result = tmp;
         return;
     }
-    EclBigInt* b = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+    PcrnBigInt* b = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
     bi_init(b); bi_set_i64(b, tmp.i);
     result->tag = VAL_BIGINT; result->ptr = b;
 }
@@ -1523,7 +1523,7 @@ static double val_double(Value* v) {
     if (v->tag == VAL_INT || v->tag == VAL_I64 || v->tag == VAL_I32 || v->tag == VAL_BOOL)
         return (double)v->i;
     if (v->tag == VAL_BIGINT) {
-        EclBigInt* b = (EclBigInt*)v->ptr;
+        PcrnBigInt* b = (PcrnBigInt*)v->ptr;
         double r = 0.0;
         for (size_t i = b->len; i-- > 0;)
             r = r * 4294967296.0 + b->limbs[i];
@@ -1584,8 +1584,8 @@ void runtime_neg(Value* result, Value* a) {
             result->f = -a->f;
             return;
         case VAL_BIGINT: {
-            EclBigInt* src = (EclBigInt*)a->ptr;
-            EclBigInt* b = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+            PcrnBigInt* src = (PcrnBigInt*)a->ptr;
+            PcrnBigInt* b = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
             bi_init(b);
             bi_reserve(b, src->len);
             for (size_t i = 0; i < src->len; i++) b->limbs[i] = src->limbs[i];
@@ -1654,9 +1654,9 @@ void runtime_add(Value* result, Value* a, Value* b) {
     }
     if ((a->tag == VAL_LIST && b->tag == VAL_LIST) ||
         (a->tag == VAL_TUPLE && b->tag == VAL_TUPLE)) {
-        EclList* la = (EclList*)a->ptr;
-        EclList* lb = (EclList*)b->ptr;
-        EclList* out = list_new();
+        PcrnList* la = (PcrnList*)a->ptr;
+        PcrnList* lb = (PcrnList*)b->ptr;
+        PcrnList* out = list_new();
         for (int64_t i = 0; i < la->len; i++)
             list_push_raw(out, value_clone(&la->items[i]));
         for (int64_t i = 0; i < lb->len; i++)
@@ -1666,9 +1666,9 @@ void runtime_add(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* bx = make_big_from_val(a);
-        EclBigInt* by = make_big_from_val(b);
-        EclBigInt* br = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* bx = make_big_from_val(a);
+        PcrnBigInt* by = make_big_from_val(b);
+        PcrnBigInt* br = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(br);
         bi_add(br, bx, by);
         result->tag = VAL_BIGINT;
@@ -1702,9 +1702,9 @@ void runtime_sub(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* bx = make_big_from_val(a);
-        EclBigInt* by = make_big_from_val(b);
-        EclBigInt* br = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* bx = make_big_from_val(a);
+        PcrnBigInt* by = make_big_from_val(b);
+        PcrnBigInt* br = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(br);
         by->sign = -by->sign;
         bi_add(br, bx, by);
@@ -1718,8 +1718,8 @@ void runtime_sub(Value* result, Value* a, Value* b) {
 
 // list/str 的重复（[0] * n、s * n），与解释器的 Python 语义一致
 #define MAX_REPEAT_BYTES ((int64_t)1 << 30)   // 1 GiB 硬上限，避免溢出/失控分配
-static void mul_repeat_list(Value* result, EclList* src, int64_t times) {
-    EclList* l = list_new();
+static void mul_repeat_list(Value* result, PcrnList* src, int64_t times) {
+    PcrnList* l = list_new();
     if (times > 0 && src->len > 0) {
         if (times > MAX_REPEAT_BYTES / (src->len * (int64_t)sizeof(Value))) {
             runtime_raise_error("RuntimeError: list repetition too large");
@@ -1766,11 +1766,11 @@ void runtime_mul(Value* result, Value* a, Value* b) {
     b = &bv;
     // list * int / str * int（两侧都允许），和解释器一致
     if (a->tag == VAL_LIST && b->tag == VAL_INT) {
-        mul_repeat_list(result, (EclList*)a->ptr, b->i);
+        mul_repeat_list(result, (PcrnList*)a->ptr, b->i);
         return;
     }
     if (b->tag == VAL_LIST && a->tag == VAL_INT) {
-        mul_repeat_list(result, (EclList*)b->ptr, a->i);
+        mul_repeat_list(result, (PcrnList*)b->ptr, a->i);
         return;
     }
     if (a->tag == VAL_STR && b->tag == VAL_INT) {
@@ -1793,9 +1793,9 @@ void runtime_mul(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* bx = make_big_from_val(a);
-        EclBigInt* by = make_big_from_val(b);
-        EclBigInt* br = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+        PcrnBigInt* bx = make_big_from_val(a);
+        PcrnBigInt* by = make_big_from_val(b);
+        PcrnBigInt* br = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
         bi_init(br);
         bi_mul(br, bx, by);
         result->tag = VAL_BIGINT;
@@ -1928,8 +1928,8 @@ void runtime_mod(Value* result, Value* a, Value* b) {
     result->i = 0;
 }
 
-static int bigint_fits_i64(const EclBigInt* b);
-static int64_t bigint_low_i64(const EclBigInt* b);
+static int bigint_fits_i64(const PcrnBigInt* b);
+static int64_t bigint_low_i64(const PcrnBigInt* b);
 
 void runtime_pow(Value* result, Value* a, Value* b) {
     a = deref_ptr(a);
@@ -1974,12 +1974,12 @@ void runtime_pow(Value* result, Value* a, Value* b) {
         if (!is32 && !is64) {
             // 普通 int 是任意精度：用 BigInt 计算，溢出 int64 时保留为 BigInt。
             // i64/i32 仍走固定位宽回绕路径（见下面）。
-            EclBigInt* bi_base = make_big_i64(base);
-            EclBigInt* bi_res = make_big_i64(1);
+            PcrnBigInt* bi_base = make_big_i64(base);
+            PcrnBigInt* bi_res = make_big_i64(1);
             while (exp > 0) {
                 if (exp & 1) {
-                    EclBigInt* new_res =
-                        (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+                    PcrnBigInt* new_res =
+                        (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
                     bi_init(new_res);
                     bi_mul(new_res, bi_res, bi_base);
                     no_crt_free(bi_res->limbs);
@@ -1988,8 +1988,8 @@ void runtime_pow(Value* result, Value* a, Value* b) {
                 }
                 exp >>= 1;
                 if (exp > 0) {
-                    EclBigInt* new_base =
-                        (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+                    PcrnBigInt* new_base =
+                        (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
                     bi_init(new_base);
                     bi_mul(new_base, bi_base, bi_base);
                     no_crt_free(bi_base->limbs);
@@ -2022,8 +2022,8 @@ void runtime_pow(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* bi_base = make_big_from_val(a);
-        EclBigInt* bi_exp = make_big_from_val(b);
+        PcrnBigInt* bi_base = make_big_from_val(a);
+        PcrnBigInt* bi_exp = make_big_from_val(b);
         if (bi_exp->sign <= 0) {
             result->tag = VAL_FLOAT;
             result->f = 1.0;
@@ -2034,17 +2034,17 @@ void runtime_pow(Value* result, Value* a, Value* b) {
         }
         int64_t exp = bi_exp->limbs[0];
         if (bi_exp->len >= 2) exp |= ((int64_t)bi_exp->limbs[1] << LIMB_BITS);
-        EclBigInt* bi_res = make_big_i64(1);
+        PcrnBigInt* bi_res = make_big_i64(1);
         while (exp > 0) {
             if (exp & 1) {
-                EclBigInt* new_res = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+                PcrnBigInt* new_res = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
                 bi_init(new_res);
                 bi_mul(new_res, bi_res, bi_base);
                 bi_res = new_res;
             }
             exp >>= 1;
             if (exp > 0) {
-                EclBigInt* new_base = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+                PcrnBigInt* new_base = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
                 bi_init(new_base);
                 bi_mul(new_base, bi_base, bi_base);
                 bi_base = new_base;
@@ -2077,8 +2077,8 @@ void runtime_eq(Value* result, Value* a, Value* b) {
     b = &bv;
     int eq = 0;
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* x = make_big_from_val(a);
-        EclBigInt* y = make_big_from_val(b);
+        PcrnBigInt* x = make_big_from_val(a);
+        PcrnBigInt* y = make_big_from_val(b);
         eq = (x->sign == y->sign) && cmp_mag(x->limbs, x->len, y->limbs, y->len) == 0;
         result->tag = VAL_BOOL;
         result->i = eq;
@@ -2150,8 +2150,8 @@ void runtime_lt(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* x = make_big_from_val(a);
-        EclBigInt* y = make_big_from_val(b);
+        PcrnBigInt* x = make_big_from_val(a);
+        PcrnBigInt* y = make_big_from_val(b);
         if (x->sign != y->sign) result->i = x->sign < y->sign;
         else if (x->sign == 0) result->i = 0;
         else result->i = cmp_mag(x->limbs, x->len, y->limbs, y->len) < 0;
@@ -2181,8 +2181,8 @@ void runtime_gt(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* x = make_big_from_val(a);
-        EclBigInt* y = make_big_from_val(b);
+        PcrnBigInt* x = make_big_from_val(a);
+        PcrnBigInt* y = make_big_from_val(b);
         if (x->sign != y->sign) result->i = x->sign > y->sign;
         else if (x->sign == 0) result->i = 0;
         else result->i = cmp_mag(x->limbs, x->len, y->limbs, y->len) > 0;
@@ -2212,8 +2212,8 @@ void runtime_le(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* x = make_big_from_val(a);
-        EclBigInt* y = make_big_from_val(b);
+        PcrnBigInt* x = make_big_from_val(a);
+        PcrnBigInt* y = make_big_from_val(b);
         if (x->sign != y->sign) result->i = x->sign < y->sign;
         else if (x->sign == 0) result->i = 1;
         else result->i = cmp_mag(x->limbs, x->len, y->limbs, y->len) <= 0;
@@ -2243,8 +2243,8 @@ void runtime_ge(Value* result, Value* a, Value* b) {
         return;
     }
     if (a->tag == VAL_BIGINT || b->tag == VAL_BIGINT) {
-        EclBigInt* x = make_big_from_val(a);
-        EclBigInt* y = make_big_from_val(b);
+        PcrnBigInt* x = make_big_from_val(a);
+        PcrnBigInt* y = make_big_from_val(b);
         if (x->sign != y->sign) result->i = x->sign > y->sign;
         else if (x->sign == 0) result->i = 1;
         else result->i = cmp_mag(x->limbs, x->len, y->limbs, y->len) >= 0;
@@ -2292,19 +2292,19 @@ static void builtin_write(Value* result, Value** args, int argc, int err) {
 }
 
 static void collect_iterable(Value* result, Value* v) {
-    EclList* l = list_new();
+    PcrnList* l = list_new();
     if (v->tag == VAL_LIST || v->tag == VAL_TUPLE) {
-        EclList* src = (EclList*)v->ptr;
+        PcrnList* src = (PcrnList*)v->ptr;
         for (int64_t i = 0; i < src->len; i++)
             list_push_raw(l, value_clone(&src->items[i]));
     } else if (v->tag == VAL_STR) {
         push_str_chars(l, v->s);
     } else if (v->tag == VAL_DICT) {
-        EclDict* d = (EclDict*)v->ptr;
-        for (EclDictEntry* e = d->head; e; e = e->order_next)
+        PcrnDict* d = (PcrnDict*)v->ptr;
+        for (PcrnDictEntry* e = d->head; e; e = e->order_next)
             list_push_raw(l, value_clone(&e->key));
     } else if (v->tag == VAL_BUFFER) {
-        EclBuffer* b = (EclBuffer*)v->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)v->ptr;
         for (int64_t i = 0; i < b->size; i++) {
             Value item; item.tag = VAL_INT; item.i = b->data[i];
             list_push_raw(l, item);
@@ -2393,9 +2393,9 @@ static void round_int_negative(Value* result, int64_t n, int64_t digits) {
         return;
     }
 
-    EclBigInt* a = make_big_i64(rounded);
-    EclBigInt* b = make_big_i64(factor);
-    EclBigInt* out = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+    PcrnBigInt* a = make_big_i64(rounded);
+    PcrnBigInt* b = make_big_i64(factor);
+    PcrnBigInt* out = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
     bi_init(out);
     bi_mul(out, a, b);
     no_crt_free(a->limbs);
@@ -2419,7 +2419,7 @@ static void round_bigint_negative(Value* result, Value* src, int64_t digits) {
         return;
     }
     int64_t d = -digits;
-    char* s = bi_to_dec((EclBigInt*)src->ptr);
+    char* s = bi_to_dec((PcrnBigInt*)src->ptr);
     int neg = (s[0] == '-');
     const char* p = s + (neg ? 1 : 0);
     int64_t len = (int64_t)my_strlen(p);
@@ -2576,19 +2576,19 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
         if (!argc) { result->tag = VAL_DICT; result->ptr = dict_new(); return; }
         Value* v = args[0];
         if (v->tag == VAL_DICT) {
-            EclDict* d = dict_new();
-            EclDict* src = (EclDict*)v->ptr;
-            for (EclDictEntry* e = src->head; e; e = e->order_next)
+            PcrnDict* d = dict_new();
+            PcrnDict* src = (PcrnDict*)v->ptr;
+            for (PcrnDictEntry* e = src->head; e; e = e->order_next)
                 dict_put_raw(d, e->key, e->val);
             result->tag = VAL_DICT; result->ptr = d; return;
         }
         if (v->tag == VAL_LIST || v->tag == VAL_TUPLE) {
-            EclDict* d = dict_new();
-            EclList* l = (EclList*)v->ptr;
+            PcrnDict* d = dict_new();
+            PcrnList* l = (PcrnList*)v->ptr;
             for (int64_t i = 0; i < l->len; i++) {
                 Value pair = l->items[i];
                 if (pair.tag != VAL_LIST && pair.tag != VAL_TUPLE) continue;
-                EclList* pl = (EclList*)pair.ptr;
+                PcrnList* pl = (PcrnList*)pair.ptr;
                 if (pl->len >= 2) dict_put_raw(d, pl->items[0], pl->items[1]);
             }
             result->tag = VAL_DICT; result->ptr = d; return;
@@ -2614,14 +2614,14 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
             return;
         }
         builtin_list(result, args[0]);
-        EclList* l = (EclList*)result->ptr;
+        PcrnList* l = (PcrnList*)result->ptr;
         int64_t start = args[1]->tag == VAL_INT ? args[1]->i : 0;
         int64_t end = args[2]->tag == VAL_INT ? args[2]->i : l->len;
         if (start < 0) start += l->len;
         if (end < 0) end += l->len;
         if (start < 0) start = 0;
         if (end > l->len) end = l->len;
-        EclList* out = list_new();
+        PcrnList* out = list_new();
         for (int64_t i = start; i < end; i++)
             list_push_raw(out, value_clone(&l->items[i]));
         result->tag = VAL_LIST; result->ptr = out;
@@ -2635,15 +2635,15 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
     if (my_strcmp(name, "max") == 0 || my_strcmp(name, "min") == 0) {
         int want_max = my_strcmp(name, "max") == 0;
         Value** list = args; int64_t n = argc;
-        EclList* l = 0;
+        PcrnList* l = 0;
         Value collected;
         if (argc == 1 && (args[0]->tag == VAL_LIST || args[0]->tag == VAL_TUPLE)) {
-            l = (EclList*)args[0]->ptr; n = l->len;
+            l = (PcrnList*)args[0]->ptr; n = l->len;
         } else if (argc == 1 && (args[0]->tag == VAL_ITER ||
                                  args[0]->tag == VAL_INSTANCE ||
                                  args[0]->tag == VAL_BUFFER)) {
             collect_iterable(&collected, args[0]);
-            l = (EclList*)collected.ptr; n = l->len;
+            l = (PcrnList*)collected.ptr; n = l->len;
         }
         if (n <= 0) return;
         Value best = l ? l->items[0] : *args[0];
@@ -2659,13 +2659,13 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
     if (my_strcmp(name, "sum") == 0 && argc >= 1) {
         Value total; total.tag = VAL_INT; total.i = 0;
         if (args[0]->tag == VAL_LIST || args[0]->tag == VAL_TUPLE) {
-            EclList* l = (EclList*)args[0]->ptr;
+            PcrnList* l = (PcrnList*)args[0]->ptr;
             for (int64_t i = 0; i < l->len; i++) runtime_add(&total, &total, &l->items[i]);
         } else if (args[0]->tag == VAL_INSTANCE || args[0]->tag == VAL_ITER ||
                    args[0]->tag == VAL_BUFFER) {
             Value collected;
             collect_iterable(&collected, args[0]);
-            EclList* l = (EclList*)collected.ptr;
+            PcrnList* l = (PcrnList*)collected.ptr;
             for (int64_t i = 0; i < l->len; i++) runtime_add(&total, &total, &l->items[i]);
         }
         *result = total; 
@@ -2861,7 +2861,7 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
     if (my_strcmp(name, "sizeof") == 0 && argc >= 1) {
         result->tag = VAL_INT;
         if (args[0]->tag == VAL_BUFFER)
-            result->i = ((EclBuffer*)args[0]->ptr)->size;
+            result->i = ((PcrnBuffer*)args[0]->ptr)->size;
         else
             runtime_len(result, args[0]);
         return;
@@ -2895,18 +2895,18 @@ void runtime_builtin_call(Value* result, const char* name, Value** args,
 // ============================================================
 // 函数 / 类
 // ============================================================
-typedef struct EclFunction {
+typedef struct PcrnFunction {
     char* name;
     void* code;
     int param_count;
     Value* defaults;
-    EclSig* sig;
-    struct EclFunction* next;
-    EclDict* captures;    // ★ 闭包捕获快照（NULL = 无捕获）
-} EclFunction;
+    PcrnSig* sig;
+    struct PcrnFunction* next;
+    PcrnDict* captures;    // ★ 闭包捕获快照（NULL = 无捕获）
+} PcrnFunction;
 
-void runtime_new_function(Value* result, const char* name, void* code, EclSig* sig) {
-    EclFunction* fn = (EclFunction*)no_crt_alloc(sizeof(EclFunction));
+void runtime_new_function(Value* result, const char* name, void* code, PcrnSig* sig) {
+    PcrnFunction* fn = (PcrnFunction*)no_crt_alloc(sizeof(PcrnFunction));
     fn->name = my_strdup(name);
     fn->code = code;
     fn->param_count = sig ? (int)sig->count : 0;
@@ -2931,24 +2931,24 @@ void runtime_new_function(Value* result, const char* name, void* code, EclSig* s
 void runtime_func_captures(Value* fnval, Value* dict) {
     if (!fnval || fnval->tag != VAL_FUNCTION || !dict) return;
     if (dict->tag != VAL_DICT) return;
-    EclFunction* fn = (EclFunction*)fnval->ptr;
-    fn->captures = (EclDict*)dict->ptr;
+    PcrnFunction* fn = (PcrnFunction*)fnval->ptr;
+    fn->captures = (PcrnDict*)dict->ptr;
 }
 
 #define CAP_STACK_MAX 256
-static EclDict* g_cap_stack[CAP_STACK_MAX];
+static PcrnDict* g_cap_stack[CAP_STACK_MAX];
 static int g_cap_top = 0;
 
 void runtime_cap_push(Value* dict) {
     if (dict && dict->tag == VAL_DICT && g_cap_top < CAP_STACK_MAX) {
-        g_cap_stack[g_cap_top++] = (EclDict*)dict->ptr;
+        g_cap_stack[g_cap_top++] = (PcrnDict*)dict->ptr;
         return;
     }
     // 压入 NULL 占位，保证 push/pop 严格配对
     if (g_cap_top < CAP_STACK_MAX) g_cap_stack[g_cap_top++] = 0;
 }
 
-void runtime_cap_push_value(EclDict* d) {
+void runtime_cap_push_value(PcrnDict* d) {
     if (g_cap_top < CAP_STACK_MAX) g_cap_stack[g_cap_top++] = d;
 }
 
@@ -2972,7 +2972,7 @@ Value* runtime_cap_get(const char* name) {
     Value key = cap_key(name);
     for (int i = g_cap_top - 1; i >= 0; i--) {
         if (!g_cap_stack[i]) continue;
-        EclDictEntry* e = dict_find(g_cap_stack[i], key);
+        PcrnDictEntry* e = dict_find(g_cap_stack[i], key);
         if (e) return &e->val;
     }
     return get_var(name);
@@ -2997,8 +2997,8 @@ void runtime_cap_set(const char* name, Value* v) {
 void runtime_define_function(Value* fn, const char* name) {
     Value* slot = get_var(name);
     if (slot->tag == VAL_FUNCTION) {
-        EclFunction* nf = (EclFunction*)fn->ptr;
-        nf->next = (EclFunction*)slot->ptr;
+        PcrnFunction* nf = (PcrnFunction*)fn->ptr;
+        nf->next = (PcrnFunction*)slot->ptr;
     }
     *slot = *fn;
     
@@ -3006,7 +3006,7 @@ void runtime_define_function(Value* fn, const char* name) {
 
 void runtime_func_set_defaults(Value* fn_val, Value* defaults) {
     if (fn_val->tag != VAL_FUNCTION) return;
-    EclFunction* fn = (EclFunction*)fn_val->ptr;
+    PcrnFunction* fn = (PcrnFunction*)fn_val->ptr;
     if (fn->param_count <= 0) return;
     fn->defaults = (Value*)no_crt_alloc(fn->param_count * sizeof(Value));
     for (int i = 0; i < fn->param_count; i++) {
@@ -3018,7 +3018,7 @@ void runtime_func_set_defaults(Value* fn_val, Value* defaults) {
 static int kw_lookup(Value* kwd, const char* name, Value* out) {
     if (!kwd || kwd->tag != VAL_DICT) return 0;
     Value key; key.tag = VAL_STR; key.s = (char*)name;
-    EclDictEntry* e = dict_find((EclDict*)kwd->ptr, key);
+    PcrnDictEntry* e = dict_find((PcrnDict*)kwd->ptr, key);
     if (!e) return 0;
     *out = e->val;
     return 1;
@@ -3050,14 +3050,14 @@ static int value_is_type(Value* v, const char* t) {
     if (my_strcmp(t, "iterator") == 0) return v->tag == VAL_ITER;
     if (my_strcmp(t, "generator") == 0) {
         if (v->tag == VAL_INSTANCE)
-            return find_method(((EclInstance*)v->ptr)->cls,
+            return find_method(((PcrnInstance*)v->ptr)->cls,
                                "__generator__") != 0;
         return 0;
     }
     if (v->tag == VAL_INSTANCE)
-        return my_strcmp(((EclInstance*)v->ptr)->cls->name, t) == 0;
+        return my_strcmp(((PcrnInstance*)v->ptr)->cls->name, t) == 0;
     if (v->tag == VAL_STRUCT)
-        return my_strcmp(((EclStruct*)v->ptr)->type_name, t) == 0;
+        return my_strcmp(((PcrnStruct*)v->ptr)->type_name, t) == 0;
     return 0;
 }
 
@@ -3079,14 +3079,14 @@ static int value_is_exact_type(Value* v, const char* t) {
     if (my_strcmp(t, "function") == 0)
         return v->tag == VAL_FUNCTION || v->tag == VAL_BOUND;
     if (v->tag == VAL_INSTANCE)
-        return my_strcmp(((EclInstance*)v->ptr)->cls->name, t) == 0;
+        return my_strcmp(((PcrnInstance*)v->ptr)->cls->name, t) == 0;
     if (v->tag == VAL_STRUCT)
-        return my_strcmp(((EclStruct*)v->ptr)->type_name, t) == 0;
+        return my_strcmp(((PcrnStruct*)v->ptr)->type_name, t) == 0;
     return value_is_type(v, t);
 }
 
-static void call_bound(Value* out, void* code, EclSig* sig, Value* defaults,
-                       EclInstance* self, Value** args, int argc, Value* kwd) {
+static void call_bound(Value* out, void* code, PcrnSig* sig, Value* defaults,
+                       PcrnInstance* self, Value** args, int argc, Value* kwd) {
     if (!sig) {
         Value self_val; self_val.tag = VAL_INSTANCE; self_val.ptr = self;
         Value* a[34];
@@ -3094,7 +3094,7 @@ static void call_bound(Value* out, void* code, EclSig* sig, Value* defaults,
         if (self) a[n++] = &self_val;
         for (int i = 0; i < argc && n < 34; i++) a[n++] = args[i];
         
-        ((EclFuncPtr)code)(out, a, n);
+        ((PcrnFuncPtr)code)(out, a, n);
         return;
     }
     int64_t count = sig->count;
@@ -3110,7 +3110,7 @@ static void call_bound(Value* out, void* code, EclSig* sig, Value* defaults,
     for (int i = 0; i < count; i++) {
         const char* name = sig->names[i];
         if (i == varidx) {
-            EclList* l = list_new();
+            PcrnList* l = list_new();
             for (; pos < argc; pos++) list_push_raw(l, *args[pos]);
             Value* sv = &owned[owned_n++];
             sv->tag = VAL_LIST; sv->ptr = l;
@@ -3118,10 +3118,10 @@ static void call_bound(Value* out, void* code, EclSig* sig, Value* defaults,
             continue;
         }
         if (i == kwidx) {
-            EclDict* d = dict_new();
+            PcrnDict* d = dict_new();
             if (kwd && kwd->tag == VAL_DICT) {
-                EclDict* src = (EclDict*)kwd->ptr;
-                for (EclDictEntry* e = src->head; e; e = e->order_next) {
+                PcrnDict* src = (PcrnDict*)kwd->ptr;
+                for (PcrnDictEntry* e = src->head; e; e = e->order_next) {
                     int is_param = 0;
                     for (int j = 0; j < count; j++) {
                         if (e->key.tag == VAL_STR && sig->names[j] &&
@@ -3170,10 +3170,10 @@ static void call_bound(Value* out, void* code, EclSig* sig, Value* defaults,
         runtime_raise_error("TypeError: too many arguments in function call");
     }
     
-    ((EclFuncPtr)code)(out, vals, (int)count);
+    ((PcrnFuncPtr)code)(out, vals, (int)count);
 }
 
-static int sig_min_args(EclSig* sig, Value* defaults) {
+static int sig_min_args(PcrnSig* sig, Value* defaults) {
     if (!sig) return 0;
     int varidx = (int)sig->varargs_index;
     int kwidx = (int)sig->kwargs_index;
@@ -3186,7 +3186,7 @@ static int sig_min_args(EclSig* sig, Value* defaults) {
     return required;
 }
 
-static int sig_max_args(EclSig* sig) {
+static int sig_max_args(PcrnSig* sig) {
     if (!sig) return 32;
     if (sig->varargs_index >= 0) return 32;
     int maxargs = 0;
@@ -3198,10 +3198,10 @@ static int sig_max_args(EclSig* sig) {
 }
 
 
-static EclFunction* choose_overload(EclFunction* fn, Value** args, int argc) {
-    EclFunction* best = 0;
+static PcrnFunction* choose_overload(PcrnFunction* fn, Value** args, int argc) {
+    PcrnFunction* best = 0;
     int best_score = 0x7fffffff;
-    for (EclFunction* p = fn; p; p = p->next) {
+    for (PcrnFunction* p = fn; p; p = p->next) {
         if (!p->sig) { if (!best) best = p; continue; }
         int minargs = sig_min_args(p->sig, p->defaults);
         int maxargs = sig_max_args(p->sig);
@@ -3243,7 +3243,7 @@ static EclFunction* choose_overload(EclFunction* fn, Value** args, int argc) {
     return best ? best : fn;
 }
 
-static void invoke_method(Value* out, EclMethod* m, EclInstance* self,
+static void invoke_method(Value* out, PcrnMethod* m, PcrnInstance* self,
                           Value** args, int argc, Value* kwd) {
     int pushed = 0;
     if (m->captures) { runtime_cap_push_value(m->captures); pushed = 1; }
@@ -3253,16 +3253,16 @@ static void invoke_method(Value* out, EclMethod* m, EclInstance* self,
 
 static void builtin_list_append(Value* result, Value** args, int argc) {
     if (argc >= 2 && args[0]->tag == VAL_LIST) {
-        list_push_raw((EclList*)args[0]->ptr, value_clone(args[1]));
+        list_push_raw((PcrnList*)args[0]->ptr, value_clone(args[1]));
     }
     result->tag = VAL_NONE; result->i = 0;
 }
 
-static void run_class_bodies(EclClass* cls, EclInstance* inst, int depth) {
+static void run_class_bodies(PcrnClass* cls, PcrnInstance* inst, int depth) {
     if (!cls || depth > 16) return;
     for (int i = 0; i < cls->base_count; i++)
         run_class_bodies(cls->bases[i], inst, depth + 1);
-    for (EclMethod* m = cls->methods; m; m = m->next) {
+    for (PcrnMethod* m = cls->methods; m; m = m->next) {
         if (my_strcmp(m->name, "__class_body__") == 0) {
             Value r;
             invoke_method(&r, m, inst, 0, 0, 0);
@@ -3274,7 +3274,7 @@ static void run_class_bodies(EclClass* cls, EclInstance* inst, int depth) {
 static void dispatch_call(Value* result, Value* f, Value** args, int argc,
                           Value* kwd) {
     if (f->tag == VAL_EXCLASS) {
-        EclExc* e = (EclExc*)no_crt_alloc(sizeof(EclExc));
+        PcrnExc* e = (PcrnExc*)no_crt_alloc(sizeof(PcrnExc));
         e->type = f->s;
         if (argc >= 1 && args[0]->tag == VAL_STR) e->msg = args[0]->s;
         else e->msg = my_strdup("");
@@ -3283,12 +3283,12 @@ static void dispatch_call(Value* result, Value* f, Value** args, int argc,
         return;
     }
     if (f->tag == VAL_CLASS) {
-        EclClass* cls = (EclClass*)f->ptr;
-        EclInstance* inst = (EclInstance*)no_crt_alloc(sizeof(EclInstance));
+        PcrnClass* cls = (PcrnClass*)f->ptr;
+        PcrnInstance* inst = (PcrnInstance*)no_crt_alloc(sizeof(PcrnInstance));
         inst->cls = cls; inst->attrs = 0;
         result->tag = VAL_INSTANCE; result->ptr = inst;
         run_class_bodies(cls, inst, 0);
-        EclMethod* init = find_method(cls, "__init__");
+        PcrnMethod* init = find_method(cls, "__init__");
         if (init) {
             Value init_result;
             invoke_method(&init_result, init, inst, args, argc, kwd);
@@ -3297,19 +3297,19 @@ static void dispatch_call(Value* result, Value* f, Value** args, int argc,
         return;
     }
     if (f->tag == VAL_BOUND) {
-        EclBoundMethod* bm = (EclBoundMethod*)f->ptr;
+        PcrnBoundMethod* bm = (PcrnBoundMethod*)f->ptr;
         if (bm->builtin) {
             Value* all_args[33]; all_args[0] = &bm->self_val;
             for (int i = 0; i < argc && i < 32; i++) all_args[i + 1] = args[i];
             int n = argc + 1; if (n > 33) n = 33;
-            ((EclFuncPtr)bm->builtin)(result, all_args, n);
+            ((PcrnFuncPtr)bm->builtin)(result, all_args, n);
             return;
         }
         invoke_method(result, bm->m, bm->self, args, argc, kwd);
         return;
     }
     if (f->tag == VAL_FUNCTION) {
-        EclFunction* fn = choose_overload((EclFunction*)f->ptr, args, argc);
+        PcrnFunction* fn = choose_overload((PcrnFunction*)f->ptr, args, argc);
         int pushed = 0;
         if (fn->captures) {
             runtime_cap_push_value(fn->captures);   // 见下方说明
@@ -3338,7 +3338,7 @@ void runtime_call_spread(Value* result, Value* f, Value* pos, Value* kwd) {
     Value* args[64];
     int argc = 0;
     if (pos->tag == VAL_LIST || pos->tag == VAL_TUPLE) {
-        EclList* l = (EclList*)pos->ptr;
+        PcrnList* l = (PcrnList*)pos->ptr;
         argc = (int)(l->len > 64 ? 64 : l->len);
         for (int i = 0; i < argc; i++) args[i] = &l->items[i];
     } else {
@@ -3347,36 +3347,36 @@ void runtime_call_spread(Value* result, Value* f, Value* pos, Value* kwd) {
     dispatch_call(result, f, args, argc, kwd);
 }
 
-void runtime_new_class(EclClass** out, const char* name) {
-    EclClass* c = (EclClass*)no_crt_alloc(sizeof(EclClass));
+void runtime_new_class(PcrnClass** out, const char* name) {
+    PcrnClass* c = (PcrnClass*)no_crt_alloc(sizeof(PcrnClass));
     c->name = my_strdup(name); c->methods = 0;
-    c->bases = (EclClass**)no_crt_alloc(sizeof(EclClass*) * 64);
+    c->bases = (PcrnClass**)no_crt_alloc(sizeof(PcrnClass*) * 64);
     c->base_count = 0;
     *out = c;
 }
-void runtime_class_add_method(EclClass* cls, const char* name, void* code, int64_t nparams) {
-    EclMethod* m = (EclMethod*)no_crt_alloc(sizeof(EclMethod));
+void runtime_class_add_method(PcrnClass* cls, const char* name, void* code, int64_t nparams) {
+    PcrnMethod* m = (PcrnMethod*)no_crt_alloc(sizeof(PcrnMethod));
     m->name = my_strdup(name); m->code = code; m->nparams = (int)nparams;
     m->sig = 0; m->defaults = 0; m->next = cls->methods; cls->methods = m;
 }
 // defaults: 与 sig->count 等长的 Value 数组（tag == -1 表示该位置没有默认值），
 // NULL 表示该方法没有默认参数。类方法注册后栈帧就失效了，所以按值拷贝一份。
 // 用独立的入口（而不是加第 5 个参数）是为了不改变既有 4 参数调用约定。
-void runtime_method_captures(EclClass* cls, const char* name, Value* dict) {
+void runtime_method_captures(PcrnClass* cls, const char* name, Value* dict) {
     if (!cls || !name || !dict || dict->tag != VAL_DICT) return;
-    for (EclMethod* p = cls->methods; p; p = p->next) {
+    for (PcrnMethod* p = cls->methods; p; p = p->next) {
         if (my_strcmp(p->name, name) == 0) {
-            p->captures = (EclDict*)dict->ptr;
+            p->captures = (PcrnDict*)dict->ptr;
             return;
         }
     }
 }
 
-void runtime_class_method_defaults(EclClass* cls, const char* name,
+void runtime_class_method_defaults(PcrnClass* cls, const char* name,
                                    Value* defaults) {
     if (!cls || !name || !defaults) return;
-    EclMethod* m = 0;
-    for (EclMethod* p = cls->methods; p; p = p->next) {
+    PcrnMethod* m = 0;
+    for (PcrnMethod* p = cls->methods; p; p = p->next) {
         if (my_strcmp(p->name, name) == 0) { m = p; break; }   // 最新注册的优先
     }
     if (!m || !m->sig || m->sig->count <= 0) return;
@@ -3387,8 +3387,8 @@ void runtime_class_method_defaults(EclClass* cls, const char* name,
         
     }
 }
-void runtime_class_add_method_ex(EclClass* cls, const char* name, void* code, EclSig* sig) {
-    EclMethod* m = (EclMethod*)no_crt_alloc(sizeof(EclMethod));
+void runtime_class_add_method_ex(PcrnClass* cls, const char* name, void* code, PcrnSig* sig) {
+    PcrnMethod* m = (PcrnMethod*)no_crt_alloc(sizeof(PcrnMethod));
     m->name = my_strdup(name); m->code = code;
     m->nparams = sig ? (int)sig->count : 0;
     m->sig = sig; m->defaults = 0; m->next = cls->methods; cls->methods = m;
@@ -3447,7 +3447,7 @@ static void str_method_split(Value* result, Value** args, int argc) {
     const char* sep = " ";
     if (argc >= 2 && args[1]->tag == VAL_STR) sep = args[1]->s;
     int64_t seplen = my_strlen(sep);
-    EclList* l = list_new();
+    PcrnList* l = list_new();
     if (seplen == 0) {
         int64_t n = my_strlen(s);
         for (int64_t i = 0; i < n; i++) {
@@ -3491,8 +3491,8 @@ static void str_method_join(Value* result, Value** args, int argc) {
     if (argc < 2) { result->tag = VAL_STR; result->s = my_strdup(""); return; }
     Value* seq = args[1];
     int64_t total = 0, count = 0;
-    EclList* l = (seq->tag == VAL_LIST || seq->tag == VAL_TUPLE)
-                     ? (EclList*)seq->ptr : 0;
+    PcrnList* l = (seq->tag == VAL_LIST || seq->tag == VAL_TUPLE)
+                     ? (PcrnList*)seq->ptr : 0;
     if (!l) { result->tag = VAL_STR; result->s = my_strdup(""); return; }
     for (int64_t i = 0; i < l->len; i++) {
         total += my_strlen(value_to_cstr(&l->items[i]));
@@ -3595,8 +3595,8 @@ static void str_method_format(Value* result, Value** args, int argc) {
 
 static void dict_method_get(Value* result, Value** args, int argc) {
     if (args[0]->tag != VAL_DICT) { result->tag = VAL_NONE; return; }
-    EclDict* d = (EclDict*)args[0]->ptr;
-    EclDictEntry* e = (argc >= 2) ? dict_find(d, *args[1]) : 0;
+    PcrnDict* d = (PcrnDict*)args[0]->ptr;
+    PcrnDictEntry* e = (argc >= 2) ? dict_find(d, *args[1]) : 0;
     if (e) { *result = e->val;  return; }
     if (argc >= 3) { *result = *args[2];  return; }
     result->tag = VAL_NONE;
@@ -3605,29 +3605,29 @@ static void dict_method_get(Value* result, Value** args, int argc) {
 static void dict_method_has(Value* result, Value** args, int argc) {
     result->tag = VAL_BOOL; result->i = 0;
     if (args[0]->tag != VAL_DICT || argc < 2) return;
-    result->i = dict_find((EclDict*)args[0]->ptr, *args[1]) != 0;
+    result->i = dict_find((PcrnDict*)args[0]->ptr, *args[1]) != 0;
 }
 
 static void dict_method_keys(Value* result, Value** args, int argc) {
     result->tag = VAL_LIST; result->ptr = list_new();
     if (args[0]->tag != VAL_DICT) return;
-    EclDict* d = (EclDict*)args[0]->ptr;
-    EclList* l = (EclList*)result->ptr;
-    for (EclDictEntry* e = d->head; e; e = e->order_next)
+    PcrnDict* d = (PcrnDict*)args[0]->ptr;
+    PcrnList* l = (PcrnList*)result->ptr;
+    for (PcrnDictEntry* e = d->head; e; e = e->order_next)
         list_push_raw(l, value_clone(&e->key));
 }
 
 static void dict_method_values(Value* result, Value** args, int argc) {
     result->tag = VAL_LIST; result->ptr = list_new();
     if (args[0]->tag != VAL_DICT) return;
-    EclDict* d = (EclDict*)args[0]->ptr;
-    EclList* l = (EclList*)result->ptr;
-    for (EclDictEntry* e = d->head; e; e = e->order_next)
+    PcrnDict* d = (PcrnDict*)args[0]->ptr;
+    PcrnList* l = (PcrnList*)result->ptr;
+    for (PcrnDictEntry* e = d->head; e; e = e->order_next)
         list_push_raw(l, value_clone(&e->val));
 }
 
 static Value make_bound_builtin(Value* self, void* fn) {
-    EclBoundMethod* bm = (EclBoundMethod*)no_crt_alloc(sizeof(EclBoundMethod));
+    PcrnBoundMethod* bm = (PcrnBoundMethod*)no_crt_alloc(sizeof(PcrnBoundMethod));
     bm->self = 0; bm->m = 0; bm->builtin = fn;
     bm->self_val = *self;
     
@@ -3636,7 +3636,7 @@ static Value make_bound_builtin(Value* self, void* fn) {
 }
 
 void runtime_new_code(Value* out, void* code) {
-    EclCode* c = (EclCode*)no_crt_alloc(sizeof(EclCode));
+    PcrnCode* c = (PcrnCode*)no_crt_alloc(sizeof(PcrnCode));
     c->code = code;
     out->tag = VAL_CODE;
     out->ptr = c;
@@ -3645,8 +3645,8 @@ void runtime_new_code(Value* out, void* code) {
 static void runtime_code_run(Value* result, Value** args, int argc) {
     result->tag = VAL_NONE; result->i = 0;
     if (argc < 1 || args[0]->tag != VAL_CODE) return;
-    EclCode* c = (EclCode*)args[0]->ptr;
-    ((EclFuncPtr)c->code)(result, 0, 0);
+    PcrnCode* c = (PcrnCode*)args[0]->ptr;
+    ((PcrnFuncPtr)c->code)(result, 0, 0);
 }
 
 void runtime_get_attr(Value* out, Value* obj, const char* name) {
@@ -3691,7 +3691,7 @@ void runtime_get_attr(Value* out, Value* obj, const char* name) {
     }
 
     if (obj->tag == VAL_EXC) {
-        EclExc* e = (EclExc*)obj->ptr;
+        PcrnExc* e = (PcrnExc*)obj->ptr;
         out->tag = VAL_STR;
         if (my_strcmp(name, "message") == 0) {
             out->s = e->msg;
@@ -3706,14 +3706,14 @@ void runtime_get_attr(Value* out, Value* obj, const char* name) {
     }
 
     if (obj->tag == VAL_BASEPROXY) {
-        EclBaseProxy* p = (EclBaseProxy*)obj->ptr;
-        EclAttr* a = find_attr(p->inst, name);
+        PcrnBaseProxy* p = (PcrnBaseProxy*)obj->ptr;
+        PcrnAttr* a = find_attr(p->inst, name);
         if (a) {
             *out = a->value;
             
             return;
         }
-        EclMethod* m = find_method(p->base, name);
+        PcrnMethod* m = find_method(p->base, name);
         if (m) {
             out->tag = VAL_BOUND;
             out->ptr = make_bound(p->inst, m);
@@ -3784,7 +3784,7 @@ void runtime_get_attr(Value* out, Value* obj, const char* name) {
             Value key;
             key.tag = VAL_STR;
             key.s = (char*)name;
-            EclDictEntry* e = dict_find((EclDict*)obj->ptr, key);
+            PcrnDictEntry* e = dict_find((PcrnDict*)obj->ptr, key);
             if (e) {
                 *out = e->val;
                 
@@ -3816,14 +3816,14 @@ void runtime_get_attr(Value* out, Value* obj, const char* name) {
     }
 
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        EclAttr* a = find_attr(inst, name);
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        PcrnAttr* a = find_attr(inst, name);
         if (a) {
             *out = a->value;
             
             return;
         }
-        EclMethod* m = find_method(inst->cls, name);
+        PcrnMethod* m = find_method(inst->cls, name);
         if (m) {
             out->tag = VAL_BOUND;
             out->ptr = make_bound(inst, m);
@@ -3841,8 +3841,8 @@ void runtime_get_attr(Value* out, Value* obj, const char* name) {
     }
 
     if (obj->tag == VAL_CLASS) {
-        EclClass* cls = (EclClass*)obj->ptr;
-        EclMethod* m = find_method(cls, name);
+        PcrnClass* cls = (PcrnClass*)obj->ptr;
+        PcrnMethod* m = find_method(cls, name);
         if (m) {
             out->tag = VAL_FUNCTION;
             out->ptr = m->code;
@@ -3870,16 +3870,16 @@ void runtime_set_attr(Value* obj, const char* name, Value* v) {
     }
     if (obj->tag == VAL_BASEPROXY) {
         obj->tag = VAL_INSTANCE;
-        obj->ptr = ((EclBaseProxy*)obj->ptr)->inst;
+        obj->ptr = ((PcrnBaseProxy*)obj->ptr)->inst;
     }
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        EclAttr* a = find_attr(inst, name);
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        PcrnAttr* a = find_attr(inst, name);
         if (a) {
             a->value = value_clone(v);
             return;
         }
-        a = (EclAttr*)no_crt_alloc(sizeof(EclAttr));
+        a = (PcrnAttr*)no_crt_alloc(sizeof(PcrnAttr));
         a->name = my_strdup(name);
         a->value = value_clone(v);
         a->next = inst->attrs;
@@ -3894,13 +3894,13 @@ void runtime_set_attr_move(Value* obj, const char* name, Value* v) {
     }
     if (obj->tag == VAL_BASEPROXY) {
         obj->tag = VAL_INSTANCE;
-        obj->ptr = ((EclBaseProxy*)obj->ptr)->inst;
+        obj->ptr = ((PcrnBaseProxy*)obj->ptr)->inst;
     }
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        EclAttr* a = find_attr(inst, name);
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        PcrnAttr* a = find_attr(inst, name);
         if (a) { a->value = *v; return; }
-        a = (EclAttr*)no_crt_alloc(sizeof(EclAttr));
+        a = (PcrnAttr*)no_crt_alloc(sizeof(PcrnAttr));
         a->name = my_strdup(name);
         a->value = *v;
         a->next = inst->attrs;
@@ -3915,13 +3915,13 @@ void runtime_set_attr_share(Value* obj, const char* name, Value* v) {
     }
     if (obj->tag == VAL_BASEPROXY) {
         obj->tag = VAL_INSTANCE;
-        obj->ptr = ((EclBaseProxy*)obj->ptr)->inst;
+        obj->ptr = ((PcrnBaseProxy*)obj->ptr)->inst;
     }
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        EclAttr* a = find_attr(inst, name);
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        PcrnAttr* a = find_attr(inst, name);
         if (a) { a->value = *v; return; }
-        a = (EclAttr*)no_crt_alloc(sizeof(EclAttr));
+        a = (PcrnAttr*)no_crt_alloc(sizeof(PcrnAttr));
         a->name = my_strdup(name);
         a->value = *v;
         a->next = inst->attrs;
@@ -3931,12 +3931,12 @@ void runtime_set_attr_share(Value* obj, const char* name, Value* v) {
 void runtime_new_list(Value* out) { out->tag = VAL_LIST; out->ptr = list_new(); }
 void runtime_list_append(Value* list_val, Value* item) {
     if (list_val->tag != VAL_LIST) return;
-    list_push_raw((EclList*)list_val->ptr, value_clone(item));
+    list_push_raw((PcrnList*)list_val->ptr, value_clone(item));
 }
 // 编译器对新鲜临时值（构造器/字面量）发出的移动版本：移交所有权，不再深拷贝。
 void runtime_list_append_move(Value* list_val, Value* item) {
     if (list_val->tag != VAL_LIST) return;
-    list_push_raw((EclList*)list_val->ptr, *item);
+    list_push_raw((PcrnList*)list_val->ptr, *item);
 }
 // ============================================================
 // runtime_list_pop —— 调试版本
@@ -3964,7 +3964,7 @@ static void list_pop_impl(Value* result, Value* list_val) {
         return;
     }
 
-    EclList* l = (EclList*)list_val->ptr;
+    PcrnList* l = (PcrnList*)list_val->ptr;
     if (!l) {
         runtime_raise_error("TypeError: list pointer for pop is null");
         return;
@@ -3982,7 +3982,7 @@ static void list_pop_impl(Value* result, Value* list_val) {
 }
 
 // ============================================================
-// bound 方法入口（EclFuncPtr 约定）：args[0] = self（list 本身）
+// bound 方法入口（PcrnFuncPtr 约定）：args[0] = self（list 本身）
 // ============================================================
 static void builtin_list_pop(Value* result, Value** args, int argc) {
     if (argc < 1) {
@@ -4002,7 +4002,7 @@ static void builtin_list_clear(Value* result, Value** args, int argc) {
         runtime_raise_error("TypeError: clear is only supported on lists");
         return;
     }
-    EclList* l = (EclList*)lv->ptr;
+    PcrnList* l = (PcrnList*)lv->ptr;
     if (!l) return;
     for (int64_t i = 0; i < l->len; i++) {
         value_destroy(&l->items[i]);
@@ -4021,11 +4021,11 @@ void runtime_list_pop(Value* result, Value* list_val) {
 void runtime_new_dict(Value* out) { out->tag = VAL_DICT; out->ptr = dict_new(); }
 void runtime_dict_set(Value* dict_val, Value* key, Value* val) {
     if (dict_val->tag != VAL_DICT) return;
-    dict_put_raw((EclDict*)dict_val->ptr, value_clone(key), value_clone(val));
+    dict_put_raw((PcrnDict*)dict_val->ptr, value_clone(key), value_clone(val));
 }
 void runtime_dict_set_move(Value* dict_val, Value* key, Value* val) {
     if (dict_val->tag != VAL_DICT) return;
-    dict_put_raw((EclDict*)dict_val->ptr, value_clone(key), *val);
+    dict_put_raw((PcrnDict*)dict_val->ptr, value_clone(key), *val);
 }
 // 下标值：int / i64 / i32 / bool 都当整数用（与 NORMALIZE_VALUE 一致）
 static int value_as_index(Value* v, int64_t* out) {
@@ -4058,7 +4058,7 @@ void runtime_get_item(Value* out, Value* obj, Value* idx) {
     int is_index = value_as_index(idx, &i);
 
     if (obj->tag == VAL_BUFFER && is_index) {
-        EclBuffer* b = (EclBuffer*)obj->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)obj->ptr;
         if (i < 0) i += b->size;
         if (i < 0 || i >= b->size) {
             runtime_raise_error("IndexError: buffer index out of range");
@@ -4089,7 +4089,7 @@ void runtime_get_item(Value* out, Value* obj, Value* idx) {
     }
 
     if ((obj->tag == VAL_LIST || obj->tag == VAL_TUPLE) && is_index) {
-        EclList* l = (EclList*)obj->ptr;
+        PcrnList* l = (PcrnList*)obj->ptr;
         if (i < 0) i += l->len;
         if (i < 0 || i >= l->len) {
             runtime_raise_error(obj->tag == VAL_LIST
@@ -4102,8 +4102,8 @@ void runtime_get_item(Value* out, Value* obj, Value* idx) {
     }
 
     if (obj->tag == VAL_DICT) {
-        EclDict* d = (EclDict*)obj->ptr;
-        EclDictEntry* e = dict_find(d, *idx);
+        PcrnDict* d = (PcrnDict*)obj->ptr;
+        PcrnDictEntry* e = dict_find(d, *idx);
         if (e) {
             *out = e->val;
             
@@ -4128,7 +4128,7 @@ void runtime_set_item(Value* obj, Value* idx, Value* val) {
     int is_index = value_as_index(idx, &i);
 
     if (obj->tag == VAL_BUFFER && is_index) {
-        EclBuffer* b = (EclBuffer*)obj->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)obj->ptr;
         if (i < 0) i += b->size;
         if (i < 0 || i >= b->size) {
             runtime_raise_error("IndexError: buffer assignment index out of range");
@@ -4138,7 +4138,7 @@ void runtime_set_item(Value* obj, Value* idx, Value* val) {
     }
 
     if (obj->tag == VAL_LIST && is_index) {
-        EclList* l = (EclList*)obj->ptr;
+        PcrnList* l = (PcrnList*)obj->ptr;
         if (i < 0) i += l->len;
         if (i < 0 || i >= l->len) {
             runtime_raise_error("IndexError: list assignment index out of range");
@@ -4149,7 +4149,7 @@ void runtime_set_item(Value* obj, Value* idx, Value* val) {
     }
 
     if (obj->tag == VAL_DICT) {
-        dict_put_raw((EclDict*)obj->ptr, value_clone(idx), value_clone(val));
+        dict_put_raw((PcrnDict*)obj->ptr, value_clone(idx), value_clone(val));
         return;
     }
 
@@ -4164,7 +4164,7 @@ void runtime_set_item_move(Value* obj, Value* idx, Value* val) {
     int64_t i = 0;
     int is_index = value_as_index(idx, &i);
     if (obj->tag == VAL_BUFFER && is_index) {
-        EclBuffer* b = (EclBuffer*)obj->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)obj->ptr;
         if (i < 0) i += b->size;
         if (i < 0 || i >= b->size) {
             runtime_raise_error("IndexError: buffer assignment index out of range");
@@ -4173,7 +4173,7 @@ void runtime_set_item_move(Value* obj, Value* idx, Value* val) {
         return;
     }
     if (obj->tag == VAL_LIST && is_index) {
-        EclList* l = (EclList*)obj->ptr;
+        PcrnList* l = (PcrnList*)obj->ptr;
         if (i < 0) i += l->len;
         if (i < 0 || i >= l->len) {
             runtime_raise_error("IndexError: list assignment index out of range");
@@ -4182,7 +4182,7 @@ void runtime_set_item_move(Value* obj, Value* idx, Value* val) {
         return;
     }
     if (obj->tag == VAL_DICT) {
-        dict_put_raw((EclDict*)obj->ptr, value_clone(idx), *val);
+        dict_put_raw((PcrnDict*)obj->ptr, value_clone(idx), *val);
         return;
     }
     runtime_raise_error("TypeError: object does not support subscript assignment");
@@ -4248,13 +4248,13 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
     case VAL_ITER: PUTS("<iterator>"); break;
     case VAL_UNKNOWN: PUTS("unknown"); break;
     case VAL_BIGINT: {
-        char* s = bi_to_dec((EclBigInt*)v->ptr);
+        char* s = bi_to_dec((PcrnBigInt*)v->ptr);
         PUTS(s);
         break;
     }
     case VAL_LIST:
     case VAL_TUPLE: {
-        EclList* l = (EclList*)v->ptr;
+        PcrnList* l = (PcrnList*)v->ptr;
         PUT(v->tag == VAL_LIST ? '[' : '(');
         for (int64_t i = 0; i < l->len; i++) {
             if (i) { PUT(','); PUT(' '); }
@@ -4265,10 +4265,10 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
         break;
     }
     case VAL_DICT: {
-        EclDict* d = (EclDict*)v->ptr;
+        PcrnDict* d = (PcrnDict*)v->ptr;
         int first = 1;
         PUT('{');
-        for (EclDictEntry* e = d->head; e; e = e->order_next) {
+        for (PcrnDictEntry* e = d->head; e; e = e->order_next) {
             if (!first) { PUT(','); PUT(' '); }
             first = 0;
             n += format_value(&e->key, out + n, cap - n, 1);
@@ -4280,8 +4280,8 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
         break;
     }
     case VAL_INSTANCE: {
-        EclInstance* inst = (EclInstance*)v->ptr;
-        EclMethod* m = find_method(inst->cls, "__str__");
+        PcrnInstance* inst = (PcrnInstance*)v->ptr;
+        PcrnMethod* m = find_method(inst->cls, "__str__");
         if (m) {
             Value r;
             // 走 invoke_method：__str__ 可能有闭包捕获（如 dataclass），
@@ -4290,7 +4290,7 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
             n += format_value(&r, out + n, cap - n, 0);
             
         } else {
-            EclAttr* txt = find_attr(inst, "__exc_text__");
+            PcrnAttr* txt = find_attr(inst, "__exc_text__");
             if (txt && txt->value.tag == VAL_STR && txt->value.s) {
                 PUTS(txt->value.s);
             } else {
@@ -4304,7 +4304,7 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
     case VAL_CLASS:
         PUT('<');
         PUTS("class ");
-        PUTS(((EclClass*)v->ptr)->name);
+        PUTS(((PcrnClass*)v->ptr)->name);
         PUT('>');
         break;
     case VAL_FUNCTION:
@@ -4312,7 +4312,7 @@ static int format_value(Value* v, char* out, int cap, int quote_str) {
         PUTS("<function>");
         break;
     case VAL_EXC: {
-        EclExc* e = (EclExc*)v->ptr;
+        PcrnExc* e = (PcrnExc*)v->ptr;
         if (e->type && e->type[0]) {
             PUTS(e->type);
             if (e->msg && e->msg[0]) {
@@ -4360,7 +4360,7 @@ void runtime_str(Value* result, Value* v) {
 }
 
 // 把字符串解析成任意精度整数：支持空白、正负号、0x/0o/0b 前缀和下划线。
-static int parse_int_bigint(const char* s, EclBigInt* out) {
+static int parse_int_bigint(const char* s, PcrnBigInt* out) {
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n' ||
            *s == '\v' || *s == '\f') s++;
     int neg = 0;
@@ -4421,7 +4421,7 @@ fail:
     return 0;
 }
 
-static int bigint_fits_i64(const EclBigInt* b) {
+static int bigint_fits_i64(const PcrnBigInt* b) {
     if (b->len == 0) return 1;
     if (b->len > 2) return 0;
     uint64_t mag = (uint64_t)b->limbs[0];
@@ -4430,7 +4430,7 @@ static int bigint_fits_i64(const EclBigInt* b) {
     return mag <= 0x7FFFFFFFFFFFFFFFULL;
 }
 
-static int64_t bigint_low_i64(const EclBigInt* b) {
+static int64_t bigint_low_i64(const PcrnBigInt* b) {
     uint64_t r = 0;
     if (b->len > 0) r = (uint64_t)b->limbs[0];
     if (b->len > 1) r |= (uint64_t)b->limbs[1] << 32;
@@ -4458,7 +4458,7 @@ void runtime_int(Value* result, Value* v) {
         }
     }
     else if (v->tag == VAL_STR) {
-        EclBigInt bi;
+        PcrnBigInt bi;
         if (!parse_int_bigint(v->s, &bi)) {
             result->tag = VAL_INT;
             result->i = 0;
@@ -4472,7 +4472,7 @@ void runtime_int(Value* result, Value* v) {
             no_crt_free(bi.limbs);
         }
         else {
-            EclBigInt* heap = (EclBigInt*)no_crt_alloc(sizeof(EclBigInt));
+            PcrnBigInt* heap = (PcrnBigInt*)no_crt_alloc(sizeof(PcrnBigInt));
             *heap = bi;
             result->tag = VAL_BIGINT;
             result->ptr = heap;
@@ -4488,11 +4488,11 @@ void runtime_to_i64(Value* result, Value* v) {
     v = deref_ptr(v);
     if (v->tag == VAL_BIGINT) {
         result->tag = VAL_I64;
-        result->i = bigint_low_i64((EclBigInt*)v->ptr);
+        result->i = bigint_low_i64((PcrnBigInt*)v->ptr);
         return;
     }
     if (v->tag == VAL_STR) {
-        EclBigInt bi;
+        PcrnBigInt bi;
         if (!parse_int_bigint(v->s, &bi)) {
             result->tag = VAL_I64;
             result->i = 0;
@@ -4526,7 +4526,7 @@ void runtime_float(Value* result, Value* v) {
         result->f = (double)src.i;
     }
     else if (src.tag == VAL_BIGINT) {
-        EclBigInt* b = (EclBigInt*)src.ptr;
+        PcrnBigInt* b = (PcrnBigInt*)src.ptr;
         double r = 0.0;
         for (size_t i = b->len; i-- > 0; ) {
             r = r * 4294967296.0 + b->limbs[i];
@@ -4553,13 +4553,13 @@ void runtime_len(Value* result, Value* v) {
         result->i = str_info(v->s)->chars;
     }
     else if (v->tag == VAL_LIST || v->tag == VAL_TUPLE) {
-        result->i = ((EclList*)v->ptr)->len;
+        result->i = ((PcrnList*)v->ptr)->len;
     }
     else if (v->tag == VAL_DICT) {
-        result->i = ((EclDict*)v->ptr)->size;
+        result->i = ((PcrnDict*)v->ptr)->size;
     }
     else if (v->tag == VAL_BUFFER) {
-        result->i = ((EclBuffer*)v->ptr)->size;
+        result->i = ((PcrnBuffer*)v->ptr)->size;
     }
     else {
         result->i = 0;
@@ -4587,7 +4587,7 @@ void runtime_type(Value* result, Value* v) {
     case VAL_STR:      result->s = my_strdup("str"); break;
     case VAL_BUFFER:   result->s = my_strdup("buffer"); break;
     case VAL_ITER:     result->s = my_strdup("iterator"); break;
-    case VAL_STRUCT:   result->s = my_strdup(((EclStruct*)v->ptr)->type_name); break;
+    case VAL_STRUCT:   result->s = my_strdup(((PcrnStruct*)v->ptr)->type_name); break;
     case VAL_WSTR:     result->s = my_strdup("wstr"); break;
     case VAL_LIST:     result->s = my_strdup("list"); break;
     case VAL_TUPLE:    result->s = my_strdup("tuple"); break;
@@ -4595,8 +4595,8 @@ void runtime_type(Value* result, Value* v) {
     case VAL_NULL:     result->s = my_strdup("null"); break;
     case VAL_NONE:     result->s = my_strdup("none"); break;
     case VAL_UNKNOWN:  result->s = my_strdup("unknown"); break;
-    case VAL_EXC:      result->s = my_strdup(((EclExc*)v->ptr)->type); break;
-    case VAL_BASEPROXY:result->s = my_strdup(((EclBaseProxy*)v->ptr)->base->name); break;
+    case VAL_EXC:      result->s = my_strdup(((PcrnExc*)v->ptr)->type); break;
+    case VAL_BASEPROXY:result->s = my_strdup(((PcrnBaseProxy*)v->ptr)->base->name); break;
     case VAL_EXCLASS:
         // ★ 返回类型自己的名字（str/int/...），和 print_value_inner
         //   的 "<class 名>" 渲染一致；旧版硬编码 "class" 会让
@@ -4609,7 +4609,7 @@ void runtime_type(Value* result, Value* v) {
     case VAL_CLASS:    result->s = my_strdup("class"); break;
     case VAL_BIGINT:   result->s = my_strdup("bi"); break;
     case VAL_INSTANCE: {
-        EclClass* cls = ((EclInstance*)v->ptr)->cls;
+        PcrnClass* cls = ((PcrnInstance*)v->ptr)->cls;
         // 编译器降级的生成器类带 __generator__ 标记方法
         result->s = my_strdup(find_method(cls, "__generator__")
                               ? "generator" : cls->name);
@@ -4625,7 +4625,7 @@ void runtime_range(Value* result, Value* start, Value* end, int64_t step) {
     int64_t b = (end->tag == VAL_INT || end->tag == VAL_I64 ||
                  end->tag == VAL_I32) ? end->i : 0;
     if (step == 0) step = 1;
-    EclList* l = list_new();
+    PcrnList* l = list_new();
     if (step > 0) {
         for (int64_t i = a; i < b; i += step) {
             Value v; v.tag = VAL_INT; v.i = i;
@@ -4731,7 +4731,7 @@ static int numeric_value(Value* v, double* out) {
     if (v->tag == VAL_INT || v->tag == VAL_I64 || v->tag == VAL_I32 || v->tag == VAL_BOOL) { *out = (double)v->i; return 1; }
     if (v->tag == VAL_FLOAT || v->tag == VAL_DOUBLE) { *out = v->f; return 1; }
     if (v->tag == VAL_BIGINT) {
-        EclBigInt* b = (EclBigInt*)v->ptr;
+        PcrnBigInt* b = (PcrnBigInt*)v->ptr;
         double r = 0.0;
         for (size_t i = b->len; i-- > 0;)
             r = r * 4294967296.0 + b->limbs[i];
@@ -4755,9 +4755,9 @@ void runtime_match_eq(Value* out, Value* a, Value* b) {
     out->i = runtime_values_equal(a, b);
 }
 
-// `is` 的类链判断：类名 / 内建异常基类名 / ECL 基类（递归）。
+// `is` 的类链判断：类名 / 内建异常基类名 / pcrn 基类（递归）。
 // 注意和 except 的区别：这里没有 "Exception 匹配一切" 的免费通道。
-static int is_class_a(EclClass* cls, const char* name, int depth) {
+static int is_class_a(PcrnClass* cls, const char* name, int depth) {
     if (!cls || depth > 32) return 0;
     if (my_strcmp(cls->name, name) == 0) return 1;
     for (int i = 0; i < cls->exc_base_count; i++) {
@@ -4796,47 +4796,47 @@ void runtime_is_type(Value* out, Value* v, const char* name) {
     else if (my_strcmp(name, "iterator") == 0) r = (v->tag == VAL_ITER);
     else if (my_strcmp(name, "generator") == 0) {
         if (v->tag == VAL_INSTANCE)
-            r = find_method(((EclInstance*)v->ptr)->cls, "__generator__") != 0;
+            r = find_method(((PcrnInstance*)v->ptr)->cls, "__generator__") != 0;
     }
     else if (my_strcmp(name, "function") == 0)
         r = (v->tag == VAL_FUNCTION || v->tag == VAL_BOUND);
     else if (v->tag == VAL_INSTANCE)
-        r = is_class_a(((EclInstance*)v->ptr)->cls, name, 0);
+        r = is_class_a(((PcrnInstance*)v->ptr)->cls, name, 0);
     else if (v->tag == VAL_CLASS)
-        r = is_class_a((EclClass*)v->ptr, name, 0);
+        r = is_class_a((PcrnClass*)v->ptr, name, 0);
     else if (v->tag == VAL_EXC)
-        r = (my_strcmp(((EclExc*)v->ptr)->type, name) == 0
+        r = (my_strcmp(((PcrnExc*)v->ptr)->type, name) == 0
              || my_strcmp(name, "Exception") == 0);
     else if (v->tag == VAL_EXCLASS)
         r = (my_strcmp(v->s, name) == 0
              || my_strcmp(name, "Exception") == 0);
     else if (v->tag == VAL_STRUCT)
-        r = (my_strcmp(((EclStruct*)v->ptr)->type_name, name) == 0);
+        r = (my_strcmp(((PcrnStruct*)v->ptr)->type_name, name) == 0);
     out->tag = VAL_BOOL;
     out->i = r;
 }
 
 void runtime_to_tuple(Value* out, Value* src) {
-    EclList* l = (EclList*)src->ptr;
-    EclList* t = list_new();
+    PcrnList* l = (PcrnList*)src->ptr;
+    PcrnList* t = list_new();
     for (int64_t i = 0; i < l->len; i++) list_push_raw(t, l->items[i]);
     out->tag = VAL_TUPLE;
     out->ptr = t;
 }
 
 void runtime_iter_list(Value* out, Value* v) {
-    EclList* l = list_new();
+    PcrnList* l = list_new();
     if (v->tag == VAL_LIST || v->tag == VAL_TUPLE) {
-        EclList* src = (EclList*)v->ptr;
+        PcrnList* src = (PcrnList*)v->ptr;
         for (int64_t i = 0; i < src->len; i++) list_push_raw(l, src->items[i]);
     } else if (v->tag == VAL_STR) {
         push_str_chars(l, v->s);
     } else if (v->tag == VAL_DICT) {
-        EclDict* d = (EclDict*)v->ptr;
-        for (EclDictEntry* e = d->head; e; e = e->order_next)
+        PcrnDict* d = (PcrnDict*)v->ptr;
+        for (PcrnDictEntry* e = d->head; e; e = e->order_next)
             list_push_raw(l, e->key);
     } else if (v->tag == VAL_BUFFER) {
-        EclBuffer* b = (EclBuffer*)v->ptr;
+        PcrnBuffer* b = (PcrnBuffer*)v->ptr;
         for (int64_t i = 0; i < b->size; i++) {
             Value item; item.tag = VAL_INT; item.i = b->data[i];
             list_push_raw(l, item);
@@ -4854,8 +4854,8 @@ void runtime_list_extend(Value* dest, Value* src) {
         runtime_raise_error("TypeError: * unpacking requires a list or tuple");
         return;
     }
-    EclList* d = (EclList*)dest->ptr;
-    EclList* s = (EclList*)src->ptr;
+    PcrnList* d = (PcrnList*)dest->ptr;
+    PcrnList* s = (PcrnList*)src->ptr;
     for (int64_t i = 0; i < s->len; i++)
         list_push_raw(d, value_clone(&s->items[i]));
 }
@@ -4866,9 +4866,9 @@ void runtime_dict_update(Value* dest, Value* src, int64_t strict) {
         runtime_raise_error("TypeError: ** unpacking requires a dict");
         return;
     }
-    EclDict* d = (EclDict*)dest->ptr;
-    EclDict* s = (EclDict*)src->ptr;
-    for (EclDictEntry* e = s->head; e; e = e->order_next) {
+    PcrnDict* d = (PcrnDict*)dest->ptr;
+    PcrnDict* s = (PcrnDict*)src->ptr;
+    for (PcrnDictEntry* e = s->head; e; e = e->order_next) {
         if (strict) {
             if (e->key.tag != VAL_STR) {
                 runtime_raise_error("TypeError: ** unpacked keys must be str");
@@ -4882,7 +4882,7 @@ void runtime_dict_update(Value* dest, Value* src, int64_t strict) {
 void runtime_expect_len(Value* v, int64_t expected) {
     if (v->tag != VAL_LIST && v->tag != VAL_TUPLE && v->tag != VAL_STR) return;
     int64_t actual = (v->tag == VAL_STR) ? my_strlen(v->s)
-                                         : ((EclList*)v->ptr)->len;
+                                         : ((PcrnList*)v->ptr)->len;
     if (actual != expected) {
         runtime_raise_error("ValueError: fixed-length list element count mismatch");
     }
@@ -4951,10 +4951,10 @@ int64_t runtime_get_attr_opt(Value* out, Value* obj, const char* name) {
     char probe[1];
     (void)probe;
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        EclAttr* a = find_attr(inst, name);
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        PcrnAttr* a = find_attr(inst, name);
         if (a) { *out = a->value;  return 1; }
-        EclMethod* m = find_method(inst->cls, name);
+        PcrnMethod* m = find_method(inst->cls, name);
         if (m) {
             out->tag = VAL_BOUND;
             out->ptr = make_bound(inst, m);
@@ -4964,8 +4964,8 @@ int64_t runtime_get_attr_opt(Value* out, Value* obj, const char* name) {
         return 0;
     }
     if (obj->tag == VAL_CLASS) {
-        EclClass* cls = (EclClass*)obj->ptr;
-        EclMethod* m = find_method(cls, name);
+        PcrnClass* cls = (PcrnClass*)obj->ptr;
+        PcrnMethod* m = find_method(cls, name);
         if (m) { runtime_get_attr(out, obj, name); return 1; }
         return 0;
     }
@@ -4976,15 +4976,15 @@ int64_t runtime_get_attr_opt(Value* out, Value* obj, const char* name) {
     return 0;
 }
 
-void runtime_class_add_base(EclClass* cls, Value* base) {
+void runtime_class_add_base(PcrnClass* cls, Value* base) {
     if (!cls || !base) return;
     if (base->tag == VAL_CLASS) {
         if (cls->base_count >= 64) return;
-        cls->bases[cls->base_count++] = (EclClass*)base->ptr;
+        cls->bases[cls->base_count++] = (PcrnClass*)base->ptr;
         return;
     }
     if (base->tag == VAL_EXCLASS) {
-        // 内建异常类型（Exception/ValueError/...）：不是 EclClass，
+        // 内建异常类型（Exception/ValueError/...）：不是 PcrnClass，
         // 但要参与 except 的类型匹配，所以记下名字。
         if (cls->exc_base_count >= 8) return;
         cls->exc_bases[cls->exc_base_count++] = my_strdup(base->s);
@@ -4998,9 +4998,9 @@ void runtime_base_view(Value* out, Value* self, const char* base_name) {
     }
     Value* cls_val = get_var(base_name);
     if (cls_val && cls_val->tag == VAL_CLASS) {
-        EclBaseProxy* p = (EclBaseProxy*)no_crt_alloc(sizeof(EclBaseProxy));
-        p->inst = (EclInstance*)self->ptr;
-        p->base = (EclClass*)cls_val->ptr;
+        PcrnBaseProxy* p = (PcrnBaseProxy*)no_crt_alloc(sizeof(PcrnBaseProxy));
+        p->inst = (PcrnInstance*)self->ptr;
+        p->base = (PcrnClass*)cls_val->ptr;
         out->tag = VAL_BASEPROXY;
         out->ptr = p;
     } else {
@@ -5024,16 +5024,16 @@ static int exception_depth = 0;
 static int exc_active = 0;
 static char* exc_type = 0;
 static char* exc_message = 0;
-// 自定义异常：raise 的是某个 ECL 类实例时，这里保存实例和它的类，
+// 自定义异常：raise 的是某个 pcrn 类实例时，这里保存实例和它的类，
 // 以便 `except MyErr as e` 拿到真对象、`except 基类名` 沿类链匹配。
 static Value exc_value;
 static int exc_value_set = 0;
-static EclClass* exc_class = 0;
+static PcrnClass* exc_class = 0;
 // 当前执行到的源码位置：生成的代码在每条语句（和调用/下标）前更新，
 // 未捕获异常打印时带上「[行 X, 列 Y]」。
-// release 构建（编译时 -DECL_RELEASE）里这套代码整个不编进来：
+// release 构建（编译时 -DPCRN_RELEASE）里这套代码整个不编进来：
 // 生成的代码也不会发 pos 指令，报错只剩「类型: 消息」。
-#ifdef ECL_RELEASE
+#ifdef PCRN_RELEASE
 void runtime_set_pos(int64_t line, int64_t col) {
     (void)line; (void)col;   // release：位置不记录（保留符号，便于混链）
 }
@@ -5091,7 +5091,7 @@ static void set_current_exception(const char* msg, const char* forced_type) {
 }
 
 // 自定义异常：类型名固定是类名，消息是 str(实例)（有 __str__ 就用它）
-static void set_current_instance_exception(Value* v, EclClass* cls) {
+static void set_current_instance_exception(Value* v, PcrnClass* cls) {
     Value text;
     runtime_str(&text, v);
     exc_type = cls ? my_strdup(cls->name) : my_strdup("Exception");
@@ -5102,8 +5102,8 @@ static void set_current_instance_exception(Value* v, EclClass* cls) {
     exc_active = 1;
 }
 
-// 类链匹配：类名 / 内建异常基类名 / ECL 基类（递归）
-static int exc_class_matches(EclClass* cls, const char* wanted, int depth) {
+// 类链匹配：类名 / 内建异常基类名 / pcrn 基类（递归）
+static int exc_class_matches(PcrnClass* cls, const char* wanted, int depth) {
     if (!cls || depth > 32) return 0;
     if (my_strcmp(cls->name, wanted) == 0) return 1;
     for (int i = 0; i < cls->exc_base_count; i++) {
@@ -5123,7 +5123,7 @@ void runtime_raise_error(const char* msg) {
         runtime_longjmp(exception_stack[exception_depth], 1);
     }
     write_str("Unhandled Exception: ", 21);
-#ifndef ECL_RELEASE
+#ifndef PCRN_RELEASE
     write_pos();
 #endif
     write_str(msg, my_strlen(msg));
@@ -5135,7 +5135,7 @@ void runtime_raise_error(const char* msg) {
 // 未捕获异常的统一输出：位置 + 类型 + 消息（release 里没有位置）
 static void report_unhandled(void) {
     write_str("Unhandled Exception: ", 21);
-#ifndef ECL_RELEASE
+#ifndef PCRN_RELEASE
     write_pos();
 #endif
     write_str(exc_type ? exc_type : "Exception",
@@ -5151,17 +5151,17 @@ static void report_unhandled(void) {
 
 void runtime_raise_value(Value* v) {
     if (v->tag == VAL_EXC) {
-        EclExc* e = (EclExc*)v->ptr;
+        PcrnExc* e = (PcrnExc*)v->ptr;
         set_current_exception(e->msg, e->type);
     } else if (v->tag == VAL_EXCLASS) {
         set_current_exception("", v->s);
     } else if (v->tag == VAL_INSTANCE) {
         // 自定义异常：raise MyErr("TypeError", "boom")
-        EclClass* cls = ((EclInstance*)v->ptr)->cls;
+        PcrnClass* cls = ((PcrnInstance*)v->ptr)->cls;
         set_current_instance_exception(v, cls);
     } else if (v->tag == VAL_CLASS) {
         // raise MyErr（抛类本身）：只有类型名，没有实例
-        EclClass* cls = (EclClass*)v->ptr;
+        PcrnClass* cls = (PcrnClass*)v->ptr;
         clear_exc_value();
         exc_type = cls ? my_strdup(cls->name) : my_strdup("Exception");
         exc_message = my_strdup("");
@@ -5189,7 +5189,7 @@ void runtime_reraise(void) {
 }
 
 // 基类内建异常的 __init__（Python 里 super().__init__(msg) 的写法）：
-// ECL 没有 args 元组，把文本记到实例的隐藏属性 __exc_text__ 上；
+// pcrn 没有 args 元组，把文本记到实例的隐藏属性 __exc_text__ 上；
 // 类没定义 __str__ 时用它当 str(实例) 的结果。
 void runtime_exc_init(Value* self, Value* msg) {
     if (!self) return;
@@ -5207,7 +5207,7 @@ void runtime_exc_init(Value* self, Value* msg) {
         return;
     }
     if (self->tag == VAL_EXC) {
-        EclExc* e = (EclExc*)self->ptr;
+        PcrnExc* e = (PcrnExc*)self->ptr;
         e->msg = my_strdup(text);
         return;
     }
@@ -5233,7 +5233,7 @@ void runtime_get_exc_value(Value* out) {
         
         return;
     }
-    EclExc* e = (EclExc*)no_crt_alloc(sizeof(EclExc));
+    PcrnExc* e = (PcrnExc*)no_crt_alloc(sizeof(PcrnExc));
     e->type = exc_active ? exc_type : my_strdup("none");
     e->msg = exc_active ? exc_message : my_strdup("");
     out->tag = VAL_EXC;
@@ -5273,8 +5273,8 @@ static void iter_msg_raise(const char* a, const char* b, const char* c) {
     runtime_raise_error(buf);
 }
 
-static EclIter* make_native_iter(Value* v) {
-    EclIter* it = (EclIter*)no_crt_alloc(sizeof(EclIter));
+static PcrnIter* make_native_iter(Value* v) {
+    PcrnIter* it = (PcrnIter*)no_crt_alloc(sizeof(PcrnIter));
     it->index = 0;
     it->source = *v;
     
@@ -5335,7 +5335,7 @@ void runtime_get_iter(Value* out, Value* obj) {
         Value m;
         runtime_get_attr(&m, obj, "__iter__");
         if (m.tag == VAL_NULL || m.tag == VAL_NONE) {
-            const char* cls_name = ((EclInstance*)obj->ptr)->cls->name;
+            const char* cls_name = ((PcrnInstance*)obj->ptr)->cls->name;
             iter_msg_raise("TypeError: object '", cls_name,
                            "' is not iterable (no __iter__)");
             return;
@@ -5363,9 +5363,9 @@ int64_t runtime_iter_next(Value* out, Value* it) {
         return 0;
     }
     if (it->tag == VAL_ITER) {
-        EclIter* iter = (EclIter*)it->ptr;
+        PcrnIter* iter = (PcrnIter*)it->ptr;
         if (iter->kind == 0) {
-            EclList* l = (EclList*)iter->source.ptr;
+            PcrnList* l = (PcrnList*)iter->source.ptr;
             if (iter->index >= l->len) return 0;
             *out = l->items[iter->index++];
             
@@ -5383,8 +5383,8 @@ int64_t runtime_iter_next(Value* out, Value* it) {
             return 1;
         }
         if (iter->kind == 2) {
-            EclDict* d = (EclDict*)iter->source.ptr;
-            EclDictEntry* e = d->head;
+            PcrnDict* d = (PcrnDict*)iter->source.ptr;
+            PcrnDictEntry* e = d->head;
             for (int64_t i = 0; i < iter->index && e; i++)
                 e = e->order_next;
             if (!e) return 0;
@@ -5394,7 +5394,7 @@ int64_t runtime_iter_next(Value* out, Value* it) {
             return 1;
         }
         if (iter->kind == 3) {
-            EclBuffer* b = (EclBuffer*)iter->source.ptr;
+            PcrnBuffer* b = (PcrnBuffer*)iter->source.ptr;
             if (iter->index >= b->size) return 0;
             out->tag = VAL_INT;
             out->i = b->data[iter->index++];
@@ -5438,7 +5438,7 @@ int64_t runtime_iter_next(Value* out, Value* it) {
 void runtime_new_buffer(Value* result, Value* size) {
     int64_t n = dll_to_int(size);
     if (n <= 0) n = 1;
-    EclBuffer* b = (EclBuffer*)no_crt_alloc(sizeof(EclBuffer));
+    PcrnBuffer* b = (PcrnBuffer*)no_crt_alloc(sizeof(PcrnBuffer));
     b->size = n;
     b->data = (unsigned char*)no_crt_alloc((size_t)n);
     memset(b->data, 0, (uint64_t)n);
@@ -5458,7 +5458,7 @@ void runtime_buffer_address(Value* result, Value* buf) {
     }
     result->tag = VAL_INT;
     result->i = (buf && buf->tag == VAL_BUFFER)
-        ? (int64_t)(uintptr_t)((EclBuffer*)buf->ptr)->data : 0;
+        ? (int64_t)(uintptr_t)((PcrnBuffer*)buf->ptr)->data : 0;
 }
 
 void runtime_free(Value* v) {
@@ -5471,7 +5471,7 @@ void runtime_free(Value* v) {
 void runtime_free_item(Value* container, Value* idx) {
     if (!container || !idx) return;
     if (container->tag == VAL_LIST || container->tag == VAL_TUPLE) {
-        EclList* l = (EclList*)container->ptr;
+        PcrnList* l = (PcrnList*)container->ptr;
         if (idx->tag == VAL_INT) {
             int64_t i = idx->i;
             if (i < 0) i += l->len;
@@ -5482,8 +5482,8 @@ void runtime_free_item(Value* container, Value* idx) {
             }
         }
     } else if (container->tag == VAL_DICT) {
-        EclDict* d = (EclDict*)container->ptr;
-        EclDictEntry* e = dict_find(d, *idx);
+        PcrnDict* d = (PcrnDict*)container->ptr;
+        PcrnDictEntry* e = dict_find(d, *idx);
         if (e) {
             value_destroy(&e->val);
             e->val.tag = VAL_NULL;
@@ -5495,8 +5495,8 @@ void runtime_free_item(Value* container, Value* idx) {
 void runtime_free_attr(Value* obj, const char* name) {
     if (!obj) return;
     if (obj->tag == VAL_INSTANCE) {
-        EclInstance* inst = (EclInstance*)obj->ptr;
-        for (EclAttr* a = inst->attrs; a; a = a->next) {
+        PcrnInstance* inst = (PcrnInstance*)obj->ptr;
+        for (PcrnAttr* a = inst->attrs; a; a = a->next) {
             if (my_strcmp(a->name, name) == 0) {
                 value_destroy(&a->value);
                 a->value.tag = VAL_NULL;
@@ -5508,7 +5508,7 @@ void runtime_free_attr(Value* obj, const char* name) {
         Value key;
         key.tag = VAL_STR;
         key.s = (char*)name;
-        EclDictEntry* e = dict_find((EclDict*)obj->ptr, key);
+        PcrnDictEntry* e = dict_find((PcrnDict*)obj->ptr, key);
         if (e) {
             value_destroy(&e->val);
             e->val.tag = VAL_NULL;
@@ -5557,8 +5557,8 @@ void runtime_shutdown(void) {
 // ============================================================
 // dll_import：运行时动态调用
 // ============================================================
-uint64_t ecl_xmm0_result = 0;
-extern uint64_t ecl_invoke(void* fn, uint64_t* slots, uint64_t types,
+uint64_t pcrn_xmm0_result = 0;
+extern uint64_t pcrn_invoke(void* fn, uint64_t* slots, uint64_t types,
                            int64_t nargs);
 
 #define DLL_MAX_LAYOUTS 64
@@ -5689,7 +5689,7 @@ static char* dll_utf16_to_utf8(const wchar_t* w) {
 // ============================================================
 static DllLayout* struct_layout(Value* st) {
     if (!st || st->tag != VAL_STRUCT) return 0;
-    EclStruct* s = (EclStruct*)st->ptr;
+    PcrnStruct* s = (PcrnStruct*)st->ptr;
     return s ? dll_find_layout(s->type_name) : 0;
 }
 
@@ -5707,7 +5707,7 @@ void runtime_struct_new(Value* result, const char* name) {
         result->tag = VAL_NONE;
         return;
     }
-    EclStruct* s = (EclStruct*)no_crt_alloc(sizeof(EclStruct));
+    PcrnStruct* s = (PcrnStruct*)no_crt_alloc(sizeof(PcrnStruct));
     s->type_name = my_strdup(name);
     s->size = L->size;
     s->data = (unsigned char*)no_crt_alloc((size_t)(L->size > 0 ? L->size : 1));
@@ -5721,7 +5721,7 @@ void runtime_struct_address(Value* result, Value* st) {
     result->tag = VAL_INT;
     result->i = 0;
     if (st && st->tag == VAL_STRUCT) {
-        EclStruct* s = (EclStruct*)st->ptr;
+        PcrnStruct* s = (PcrnStruct*)st->ptr;
         result->i = (int64_t)(uintptr_t)s->data;
     }
 }
@@ -5735,7 +5735,7 @@ void runtime_struct_get_field(Value* out, Value* st, const char* name) {
         out->tag = VAL_NONE;
         return;
     }
-    EclStruct* s = (EclStruct*)st->ptr;
+    PcrnStruct* s = (PcrnStruct*)st->ptr;
     unsigned char* p = s->data + L->foffset[idx];
     const char* t = L->ftype[idx];
     if (my_strcmp(t, "bool") == 0) {
@@ -5764,7 +5764,7 @@ void runtime_struct_get_field(Value* out, Value* st, const char* name) {
     } else {
         DllLayout* sub = dll_find_layout(t);
         if (sub) {
-            EclStruct* ns = (EclStruct*)no_crt_alloc(sizeof(EclStruct));
+            PcrnStruct* ns = (PcrnStruct*)no_crt_alloc(sizeof(PcrnStruct));
             ns->type_name = my_strdup(t);
             ns->data = p;
             ns->size = sub->size;
@@ -5785,7 +5785,7 @@ void runtime_struct_set_field(Value* st, const char* name, Value* v) {
         runtime_raise_error("AttributeError: struct has no such field");
         return;
     }
-    EclStruct* s = (EclStruct*)st->ptr;
+    PcrnStruct* s = (PcrnStruct*)st->ptr;
     unsigned char* p = s->data + L->foffset[idx];
     const char* t = L->ftype[idx];
     if (my_strcmp(t, "bool") == 0) {
@@ -5822,7 +5822,7 @@ void runtime_struct_set_field(Value* st, const char* name, Value* v) {
     }
 }
 
-// DLL 导出边界：C wchar_t* -> ECL UTF-8；ECL UTF-8 -> C wchar_t*
+// DLL 导出边界：C wchar_t* -> pcrn UTF-8；pcrn UTF-8 -> C wchar_t*
 char* runtime_export_from_wide(const wchar_t* w) {
     return dll_utf16_to_utf8(w);
 }
@@ -5862,12 +5862,12 @@ static char* dll_fill_struct(DllLayout* L, Value* v) {
 	if (!buf) return 0;
 	memset(buf, 0, (size_t)L->size);
 	if (!v || v->tag != VAL_DICT) return buf;
-	EclDict* d = (EclDict*)v->ptr;
+	PcrnDict* d = (PcrnDict*)v->ptr;
 	for (int i = 0; i < L->nfields; i++) {
 		Value key;
 		key.tag = VAL_STR;
 		key.s = L->fname[i];
-		EclDictEntry* e = dict_find(d, key);
+		PcrnDictEntry* e = dict_find(d, key);
 		if (!e) continue;
 		Value* fv = &e->val;
 		char* dst = buf + L->foffset[i];
@@ -6157,7 +6157,7 @@ void runtime_dll_call(Value* dest, const char* spec, Value** args, int64_t nargs
 			slots[i] = (uint64_t)dll_to_int(v);
 		}
 	}
-	uint64_t raw = ecl_invoke(fn, slots, types, np);
+	uint64_t raw = pcrn_invoke(fn, slots, types, np);
 	for (int i = 0; i < struct_count; i++) {
 		if (struct_dicts[i] && struct_dicts[i]->tag == VAL_DICT) {
 			dll_read_struct(struct_layouts[i], struct_bufs[i], struct_dicts[i]);
@@ -6187,14 +6187,14 @@ void runtime_dll_call(Value* dest, const char* spec, Value** args, int64_t nargs
 	}
 	else if (my_strcmp(ret, "float") == 0) {
 		float f;
-		uint32_t bits = (uint32_t)ecl_xmm0_result;
+		uint32_t bits = (uint32_t)pcrn_xmm0_result;
 		memcpy(&f, &bits, 4);
 		dest->tag = VAL_FLOAT;
 		dest->f = (double)f;
 	}
 	else if (my_strcmp(ret, "double") == 0) {
 		double d;
-		memcpy(&d, &ecl_xmm0_result, 8);
+		memcpy(&d, &pcrn_xmm0_result, 8);
 		dest->tag = VAL_DOUBLE;
 		dest->f = d;
 	}

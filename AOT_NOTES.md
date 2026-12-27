@@ -1,22 +1,22 @@
-# ECL 0.1.0 实现说明
+# pcrn 0.1.0 实现说明
 
-本目录是 ECL（Easy Control Language）解释器 + AOT 原生编译器。
+本目录是 pcrn（Readable Native, Python and C）解释器 + AOT 原生编译器。
 
 ## 运行
 
 ```powershell
-python ecl.py run example/general_test.ecl     # 解释执行
-python ecl.py run example/dll_test.ecl         # dll_import 示例
-python ecl.py run example/ask_dialog.ecl       # 是/否询问框
-python ecl.py run example/file_dialog.ecl      # 文件选择框（纯 ECL + struct）
-python ecl.py example/general_test.ecl         # 同上（旧写法）
-python ecl.py                                  # REPL
-python ecl.py compile example/simple.ecl --target asm
-python ecl.py compile example/simple.ecl --target exe
-python ecl.py compile example/simple.ecl --target dll
-python ecl.py compile example/fs.ecl --target dll
-python ecl.py compile example/fs.ecl --target dll --remove-output
-python ecl.py run example/fs_usage.ecl
+python pcrn.py run example/general_test.pcrn     # 解释执行
+python pcrn.py run example/dll_test.pcrn         # dll_import 示例
+python pcrn.py run example/ask_dialog.pcrn       # 是/否询问框
+python pcrn.py run example/file_dialog.pcrn      # 文件选择框（纯 pcrn + struct）
+python pcrn.py example/general_test.pcrn         # 同上（旧写法）
+python pcrn.py                                  # REPL
+python pcrn.py compile example/simple.pcrn --target asm
+python pcrn.py compile example/simple.pcrn --target exe
+python pcrn.py compile example/simple.pcrn --target dll
+python pcrn.py compile example/fs.pcrn --target dll
+python pcrn.py compile example/fs.pcrn --target dll --remove-output
+python pcrn.py run example/fs_usage.pcrn
 ```
 
 - `compile --target asm` 只生成汇编文本。
@@ -26,14 +26,14 @@ python ecl.py run example/fs_usage.ecl
 - `compile --target dll` 生成无 CRT 的 `.dll`，只导出 `public def` 的顶层函数
   （C ABI 包装符号 + PE 导出表）。
 - `compile --remove-output` 在成功链接后删除本次生成的中间文件
-  （`.asm` / `.obj` / `.eclc`），只保留最终 `.exe` / `.dll`。
+  （`.asm` / `.obj` / `.pcrnc`），只保留最终 `.exe` / `.dll`。
   `--target asm` 时保留 `.asm`，只清理编译缓存。
 - AOT 运行时会动态加载 `ucrtbase.dll`（Windows 自带）里的 `_gcvt` / `strtod` / `sqrt`，
   用于生成和 Python `repr` 一致的“最短 round-trip”浮点字符串。
 - `run --no-dll` / REPL 的 `--no-dll` 会禁用 `dll_import`。
-- `.eclc` 缓存会检查源文件内容 hash，以及源文件、被 `import` 的模块与缓存的
+- `.pcrnc` 缓存会检查源文件内容 hash，以及源文件、被 `import` 的模块与缓存的
   修改时间：任一源文件比缓存新就自动重编。
-  `--used-cache` 强制使用现有缓存（即使 `.ecl` 已更新）。
+  `--used-cache` 强制使用现有缓存（即使 `.pcrn` 已更新）。
   `--no-cache` 完全跳过缓存；两者同时给出时以 `--no-cache` 为准。
 
 ## 测试
@@ -42,38 +42,38 @@ python ecl.py run example/fs_usage.ecl
 python test/test.py        # 完整回归：test1..test20 一致性 + 崩溃/release + 生成器负例 + DLL
 ```
 
-`test/test.py` 对每个 `testN.ecl`：`compile --remove-output -o temp/testN.exe` →
-跑 exe 取 stdout → `ecl.py run` 同一份源码取 stdout → 两份输出逐行比对
+`test/test.py` 对每个 `testN.pcrn`：`compile --remove-output -o temp/testN.exe` →
+跑 exe 取 stdout → `pcrn.py run` 同一份源码取 stdout → 两份输出逐行比对
 （统一 CRLF/LF：解释器走 Python 文本流是 CRLF，AOT 直接写 LF）。
 `test11` / `test12` 是**预期编译失败**的负例，脚本改为断言编译失败 +
 报错信息里含约定文本。exe 和两份 stdout 都落在 `test/temp/`。
 
-`test/ecl` 脚本全部基于 `test/unittest.ecl` 的 `check(name, cond)` / `finish()`，
+`test/pcrn` 脚本全部基于 `test/unittest.pcrn` 的 `check(name, cond)` / `finish()`，
 输出统一是 `[PASS] …` + `通过: N 失败: 0` + `ALL TESTS PASSED`：
 
 | 文件 | 内容 | 项数 |
 | --- | --- | --- |
-| `test/test1.ecl` | 主回归（语言各节，含 `code().run()`） | 65 |
-| `test/test2.ecl` | 边界回归（重载/with/闭包/range） | 9 |
-| `test/test3.ecl` | `__asm__` 最小 ABI（rcx 写返回值） | 3 |
-| `test/test4.ecl` | `__asm__` 参数 ABI（rcx/rdx/r8、16 字节步长、str tag） | 5 |
-| `test/test5.ecl` | `__asm__` 编译期求值（for 拼接 + print 副作用） | 3 |
-| `test/test6.ecl` | `__asm__` 综合（多实参/零实参/普通方法混用） | 6 |
-| `test/test7.ecl` | `__exec__` + `__asm__` 双模式（两条路径互斥） | 3 |
-| `test/test8.ecl` | 类方法默认参数（`__init__`/普通方法/`__str__`） | 6 |
-| `test/test9.ecl` | str 码点语义 / list·str 重复 / slice / chr·ord | 12 |
-| `test/test10.ecl` | 下标越界 / 缺 key / 不可下标异常 | 10 |
-| `test/test11.ecl` | 负例：`__asm__` 返回 int（有 `-> str` 注解） | 期望编译失败 |
-| `test/test12.ecl` | 负例：`__asm__` 返回 int（无注解，A3 兜底） | 期望编译失败 |
-| `test/test13.ecl` | 默认参数（字面量 / `None` / 表达式 / 类方法） | 10 |
-| `test/test14.ecl` | 自定义异常类型（raise / except / 基类链 / `as e`） | 16 |
-| `test/test15.ecl` | `is` / `is not`（isinstance 语义，内置类型 + 类链 + 异常） | 50 |
-| `test/test16.ecl` | 泛型函数（编译期特化成 `max2__int` / `max2__float`） | 30 |
-| `test/test17.ecl` | 负例：泛型函数拒绝 `any` 实参 | 期望编译失败 |
-| `test/test18.ecl` | 负例：实参类型不在泛型白名单里 | 期望编译失败 |
+| `test/test1.pcrn` | 主回归（语言各节，含 `code().run()`） | 65 |
+| `test/test2.pcrn` | 边界回归（重载/with/闭包/range） | 9 |
+| `test/test3.pcrn` | `__asm__` 最小 ABI（rcx 写返回值） | 3 |
+| `test/test4.pcrn` | `__asm__` 参数 ABI（rcx/rdx/r8、16 字节步长、str tag） | 5 |
+| `test/test5.pcrn` | `__asm__` 编译期求值（for 拼接 + print 副作用） | 3 |
+| `test/test6.pcrn` | `__asm__` 综合（多实参/零实参/普通方法混用） | 6 |
+| `test/test7.pcrn` | `__exec__` + `__asm__` 双模式（两条路径互斥） | 3 |
+| `test/test8.pcrn` | 类方法默认参数（`__init__`/普通方法/`__str__`） | 6 |
+| `test/test9.pcrn` | str 码点语义 / list·str 重复 / slice / chr·ord | 12 |
+| `test/test10.pcrn` | 下标越界 / 缺 key / 不可下标异常 | 10 |
+| `test/test11.pcrn` | 负例：`__asm__` 返回 int（有 `-> str` 注解） | 期望编译失败 |
+| `test/test12.pcrn` | 负例：`__asm__` 返回 int（无注解，A3 兜底） | 期望编译失败 |
+| `test/test13.pcrn` | 默认参数（字面量 / `None` / 表达式 / 类方法） | 10 |
+| `test/test14.pcrn` | 自定义异常类型（raise / except / 基类链 / `as e`） | 16 |
+| `test/test15.pcrn` | `is` / `is not`（isinstance 语义，内置类型 + 类链 + 异常） | 50 |
+| `test/test16.pcrn` | 泛型函数（编译期特化成 `max2__int` / `max2__float`） | 30 |
+| `test/test17.pcrn` | 负例：泛型函数拒绝 `any` 实参 | 期望编译失败 |
+| `test/test18.pcrn` | 负例：实参类型不在泛型白名单里 | 期望编译失败 |
 
-另外 `self_hosting/` 下是用 ECL 重写工具链的移植（见 `self_hosting/README.md`），
-`python self_hosting/test_token_parse.py` 会把 ECL 版词法器与 Python 版逐
+另外 `self_hosting/` 下是用 pcrn 重写工具链的移植（见 `self_hosting/README.md`），
+`python self_hosting/test_token_parse.py` 会把 pcrn 版词法器与 Python 版逐
 token 对比。
 
 `test1` ～ `test10` 的测试类都同时写了 `__exec__`（解释执行走它）和
@@ -106,7 +106,7 @@ token 对比。
 - **默认参数**：`compiler._clean_params` 里，默认值能折叠成常量就存常量
   （缓存友好），否则编译成表达式、在**定义处**求值一次并存入 `('tmp', 临时变量)`；
   `asm.py::_emit_defaults_array` / `vm.py::_resolve_defaults` 负责把它落到
-  栈数组 / `EclFunction.defaults`。所以默认值可以是 `g + 1`、`f()` 之类，
+  栈数组 / `PcrnFunction.defaults`。所以默认值可以是 `g + 1`、`f()` 之类，
   语义和 Python 一样「只算一次」。带默认参数的函数不做 int 特化。
 
 ### 泛型函数（编译期特化）
@@ -125,7 +125,7 @@ token 对比。
    都命中同一份特化，不会无限展开（超过 50 层报「泛型特化层级过深」）。
 
 生成的特化函数落在**根**编译器（`_root()`）的顶层 IR 里，所以从任何函数体里
-第一次用到时都会被定义在所有后续代码之前执行。`.eclc` 里存的就是特化后的普通
+第一次用到时都会被定义在所有后续代码之前执行。`.pcrnc` 里存的就是特化后的普通
 函数（`IR_VERSION` 因此 +1 到 5，新增 `pos` 指令后又到 6），解释执行和 AOT
 共用同一份特化结果；AOT 下
 它们就是普通 `func`，走裸汇编。
@@ -141,9 +141,9 @@ token 对比。
 - 编译器在**每条语句**、以及每个**调用 / 下标表达式**前发一条 `('pos', 行, 列)`
   IR 指令（`compile_stmt` / `compile_expr` 的 Call、Subscript 分支）。
 - 解释器：`VM` 执行 `pos` 时记下 `cur_line` / `cur_col`；`VM.run` 捕获
-  `EclException` 时调用 `e.set_position(...)` 补上位置（异常构造时还不知道位置）。
-  `EclException.__str__` 保持「类型: 消息」，位置只在 `format_with_pos()` 里出现，
-  由 `ecl.py` 打印崩溃行时使用——这样 ECL 代码里的 `str(e)` 仍与 AOT 一致。
+  `PcrnException` 时调用 `e.set_position(...)` 补上位置（异常构造时还不知道位置）。
+  `PcrnException.__str__` 保持「类型: 消息」，位置只在 `format_with_pos()` 里出现，
+  由 `pcrn.py` 打印崩溃行时使用——这样 pcrn 代码里的 `str(e)` 仍与 AOT 一致。
 - AOT：`asm.py::gen_pos` 生成 `runtime_set_pos(line, col)` 调用；`runtime.c` 记录
   `cur_line` / `cur_col`，`runtime_raise_error` 与 `report_unhandled` 打印
   `[行 X, 列 Y] `。`write_pos()` 用 `itoa10` 拼数字，中文部分按 UTF-8 字节数写。
@@ -156,7 +156,7 @@ token 对比。
     （和解释器一致，也暴露了 `list.clear()` 这类方法在 AOT 里缺失的问题）；
   - `list.clear()` 补进 AOT 运行时（`builtin_list_clear`）；
   - AOT 的除零错误消息补上 `除零错误`（原来只有类型名）；
-  - `ecl.py run` 遇到运行时错误退出码改为 1（原来看起来「成功」）；
+  - `pcrn.py run` 遇到运行时错误退出码改为 1（原来看起来「成功」）；
   - `run` 命中缓存那条路径原来会 `traceback.print_exc()` 打印 Python 栈，已删。
 - 回归：`test/test.py` 的 `CRASH_CASES` 会跑两个必崩的小程序，断言 AOT 和解释器
   的报错里都出现 `[行 2, 列 8]` / `[行 2, 列 11]`。
@@ -166,11 +166,11 @@ token 对比。
   - debug（默认）：`Unhandled Exception: [行 2, 列 8] IndexError: ...`
   - release：`Unhandled Exception: IndexError: ...`
   - `run`（解释执行）永远是 debug，`--release` 只挂在 `compile` 子命令上。
-  - `.eclc` header 的 flags 用 bit1 记 release，`is_valid` / `read_eclc` 都会校验，
+  - `.pcrnc` header 的 flags 用 bit1 记 release，`is_valid` / `read_pcrnc` 都会校验，
     同一个输出路径下 debug 与 release 缓存不会互相命中（会重编）。
-  - **runtime.c 也按模式分别编译**：release 时 clang-cl 多带 `/DECL_RELEASE`，
+  - **runtime.c 也按模式分别编译**：release 时 clang-cl 多带 `/DPCRN_RELEASE`，
     `runtime.c` 里 `cur_line` / `cur_col` / `write_pos()` 整块用
-    `#ifdef ECL_RELEASE` 排除（`runtime_set_pos` 保留成空函数，便于混链），
+    `#ifdef PCRN_RELEASE` 排除（`runtime_set_pos` 保留成空函数，便于混链），
     产物是独立的 `runtime.release.obj`（debug 用 `runtime.obj`），
     两者按 mtime 各自增量重建；找不到 C 编译器时退回用另一份 .obj 并告警。
   - 实测（test16）：debug exe 118784 B → release **115712 B**；
@@ -180,21 +180,21 @@ token 对比。
 
 ### struct / dll_import
 
-- `struct` 在 ECL 里就是普通 `dict`；AOT 在 `.data` 里生成布局描述，由
+- `struct` 在 pcrn 里就是普通 `dict`；AOT 在 `.data` 里生成布局描述，由
   `runtime_dll_register_layouts` 按 C 对齐规则计算字段偏移。
 - `dll_import` 在 AOT 中不参与链接：调用点生成
   `path|函数|返回类型|参数:修饰符` 描述串，运行时 `LoadLibraryW` + `GetProcAddress`，
-  用 `setjmp.asm` 的 `ecl_invoke` 按 Windows x64 ABI（rcx/rdx/r8/r9 + xmm0-3，
+  用 `setjmp.asm` 的 `pcrn_invoke` 按 Windows x64 ABI（rcx/rdx/r8/r9 + xmm0-3，
   第 5 个起走栈）完成动态调用。`str` 做 UTF-8 与 UTF-16 转换，`cstr` 直接传
   UTF-8 指针，`ptr`/`out` 结构体在调用后写回 dict。
-- `--target dll` 为每个 `public def` 生成 `ecl_export_<name>` 包装：把 C ABI
-  参数转成 ECL `Value`，调用原函数，再按返回类型转换（`str` 转 `wchar_t*`）。
+- `--target dll` 为每个 `public def` 生成 `pcrn_export_<name>` 包装：把 C ABI
+  参数转成 pcrn `Value`，调用原函数，再按返回类型转换（`str` 转 `wchar_t*`）。
   `.def` 把导出名映射到包装符号；`private def` 不导出。
 - DLL 用 `/NOENTRY` 链接，没有 DllMain；导出包装在第一次被调用时执行一次 `main`，
   完成常量、全局变量、函数定义和 struct 布局注册，因此导出函数中的常量、全局变量
   与解释器行为一致。
-- `example/fs.ecl` 是纯 ECL 文件系统库（`CreateFileW`/`FindFirstFileW` 等）。
-  `example/fs_usage.ecl` 是它的使用测试脚本；`tests/test_fs.py` 会编译成 DLL
+- `example/fs.pcrn` 是纯 pcrn 文件系统库（`CreateFileW`/`FindFirstFileW` 等）。
+  `example/fs_usage.pcrn` 是它的使用测试脚本；`tests/test_fs.py` 会编译成 DLL
   并在解释器与 AOT 下逐字节比对输出。
 
 ### 值语义（AOT 运行时，与解释器对齐）
@@ -208,7 +208,7 @@ token 对比。
   `RuntimeError: 列表重复后过大`（防止长度溢出、失控分配）。
 - 类方法的默认参数：`gen_class` 用 `asm.py::_emit_defaults_array`（与顶层函数
   共用同一套 Value 数组布局）铺好默认值，注册完方法后由
-  `runtime_class_method_defaults` 拷进 `EclMethod.defaults`；`call_bound`
+  `runtime_class_method_defaults` 拷进 `PcrnMethod.defaults`；`call_bound`
   在 `__init__`、普通方法、`__str__` 等所有方法调用点都会补齐默认值。
 - 下标越界 / 缺 key 的异常与解释器一致：`list[i]`、`tuple[i]`、`str[i]`、
   `buffer[i]` 越界抛 `IndexError`（赋值用 `list assignment index out of range`），
@@ -216,16 +216,16 @@ token 对比。
   对不可下标的对象下标抛 `TypeError`；下标可以是 `int` / `i64` / `i32` / `bool`。
 - 自定义异常类型（`class MyErr(Exception)`）：`runtime_raise_value` 收到
   `VAL_INSTANCE` 时把实例存进 `exc_value`、类型名取类名、消息取 `str(实例)`
-  （走类的 `__str__`）；`runtime_exc_match` 沿「类名 → `EclClass.exc_bases`
-  （内建异常基类名，由 `runtime_class_add_base` 记录）→ ECL 基类链」匹配；
+  （走类的 `__str__`）；`runtime_exc_match` 沿「类名 → `PcrnClass.exc_bases`
+  （内建异常基类名，由 `runtime_class_add_base` 记录）→ pcrn 基类链」匹配；
   `runtime_get_exc_value` 把实例原样交给 `except X as e`。未捕获时输出
   `Unhandled Exception: 类型: 消息`。
 - `is` / `is not` 类型判断（isinstance 语义）走 IR 指令 `is_type`
   （`compiler` 里 `IsCheck` → `('is_type', t, src, 类型名)`，`is not` 再套一条 `not`）。
   AOT 的 `runtime_is_type` 与解释器的 `Interpreter.is_type` 对齐：内置类型按 Value
-  标签判断，类和异常实例沿继承链（`is_class_a` / `EclClass.has_base_named`）判断。
+  标签判断，类和异常实例沿继承链（`is_class_a` / `PcrnClass.has_base_named`）判断。
   和 `except` 的区别是：`is Exception` **没有**「匹配一切」的免费通道。
-- 字符串热路径（`self_hosting/` 的移植把 ECL 自己当用户跑了一遍才发现）：
+- 字符串热路径（`self_hosting/` 的移植把 pcrn 自己当用户跑了一遍才发现）：
   - `str_info()` 按指针缓存「字节数 / 码点数 / 是否 ASCII」，所以 `len(s)`、
     `s[i]` 都是 O(1)；纯 ASCII 时取单字符直接返回静态表里的 1 字节串（不分配）。
     没有这层缓存，AOT 里逐字符扫源码会退化成 O(n²)（`s[i]` 每次都从头按码点扫）。
@@ -256,11 +256,11 @@ token 对比。
 5. **random / id / hash**：本身依赖实际随机种子，两边数值不保证相同。
 6. **原生异常规则**：`return` 位于 try 体内时 `finally` 不会执行（解释器和 AOT
    行为一致，但和文档“finally 无论是否报错都执行”仍有差距）。
-7. **内存模型（ECL 0.1.0）**：
+7. **内存模型（pcrn 0.1.0）**：
    - `a <- b` 是深拷贝（嵌套 list/dict/struct/instance/str/buffer 一起复制）；
      list/dict/instance/struct 的元素/属性插入容器时同样深拷贝，每个变量/容器
      独占一份数据。
-   - `ref` 已移除（`VAL_REF`/`EclRef`/`runtime_make_ref*` 都删除），检查器直接报错。
+   - `ref` 已移除（`VAL_REF`/`PcrnRef`/`runtime_make_ref*` 都删除），检查器直接报错。
    - `new_buffer(n)` 创建裸字节缓冲区，`buf[i]` 读写单字节，`&buf` 取地址。
    - `free(x)` 物理释放 `x` 持有的堆内存并把变量槽置 `null`：list/tuple/dict/
      instance 递归释放元素/键/属性值；`str`/`wstr`/`buffer`/`struct`/`bigint`
@@ -278,7 +278,7 @@ token 对比。
    - `w"..."` 是 UTF-16 字面量，`type()` 返回 `wstr`。
 10. **@@ 外部语言执行**：
 
-    ```ecl
+    ```pcrn
     import py
 
     code <- """
@@ -293,13 +293,13 @@ token 对比。
     与手写 `py_py().__exec__(code)` 完全等价，因此解释器和 AOT 走同一份 IR。
     `__exec__` 返回 `none`：代码直接执行，副作用就是输出。
     检查器会校验目标类存在且实现了 `__exec__` 或 `__asm__`；没有 import 或
-    类不存在时报错。外部语言的实际解析完全由 ECL 代码自己完成，编译器不认识
-    Python/Lua/JS 语法；实现方式可以是纯 ECL 解析（可 AOT），或内部用动态
-    `code()` 编译（解释器模式）。`example/py.ecl` 是仓库里的最小示例。
+    类不存在时报错。外部语言的实际解析完全由 pcrn 代码自己完成，编译器不认识
+    Python/Lua/JS 语法；实现方式可以是纯 pcrn 解析（可 AOT），或内部用动态
+    `code()` 编译（解释器模式）。`example/py.pcrn` 是仓库里的最小示例。
 
 11. **`__asm__` 编译期内联（仅 AOT）**：
 
-    ```ecl
+    ```pcrn
     class asm_hi:
         def __asm__() -> str:
             print("[compile-time] 生成 asm_hi")   # 副作用在编译期体现
@@ -316,13 +316,13 @@ token 对比。
 
     - `asm.py` 在编译期用解释器跑一遍 `__asm__` 的方法体（`Interpreter.run_ops`），
       返回值必须是 `str`，否则报 `编译错误: <类>.__asm__ 必须返回 str`。
-    - 生成的 `func_<类名>__asm__ PROC` 遵循 EclFunc ABI：
+    - 生成的 `func_<类名>__asm__ PROC` 遵循 PcrnFunc ABI：
       `rcx` = 结果 Value 指针，`rdx` = 参数 Value 数组（每项 16 字节，
       `args[0]` 是 `@@` 的第一个实参），`r8` = 参数个数；栈对齐 / shadow space
       由手写者负责（后端只生成 `push rbp / mov rbp,rsp / sub rsp,32` 外壳）。
     - 编译器把 `@@X(args...)` 编译成 IR `('asm_call', dest, 'X', args)`，
       `asm.py` 把它降成 `call func_X__asm__`；目标类的 `__asm__` 不进运行期
-      方法表（它没有 ECL 函数体）。
+      方法表（它没有 pcrn 函数体）。
     - 解释执行（`run`）不会内联 `__asm__`：目标类同时实现了 `__exec__` 时回退到
       旧脱糖语义，否则报「只支持 AOT 编译」的编译错误（同一个类可以写
       `__exec__` + `__asm__` 双模式）。

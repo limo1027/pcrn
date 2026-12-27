@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ECL 0.2.3 语法库</title>
+<title>pcrn 0.2.3 语法库</title>
 <style>
 :root {
   --bg:#fff; --fg:#1a1a1a; --muted:#6b7280; --border:#e5e7eb;
@@ -100,12 +100,12 @@ footer {
 <div class="topbar">
   <input id="search" type="search" placeholder="搜索章节 / 小节 / 关键字…">
 </div>
-<header class="hero"><h1>ECL 0.2.3</h1><p class="tagline">Easy Control Language · 简单，兼容，极致</p><p class="sub">完整语法库</p></header><h2 id="ch1">一、 变量定义</h2><h3>变量定义</h3><pre><code>- a &lt;- 7                 (自动推断类型)
+<header class="hero"><h1>pcrn 0.2.3</h1><p class="tagline">Readable Native, Python and C · 简单，兼容，极致</p><p class="sub">完整语法库</p></header><h2 id="ch1">一、 变量定义</h2><h3>变量定义</h3><pre><code>- a &lt;- 7                 (自动推断类型)
 - int x &lt;- 9             (显式声明类型)
 - int x &lt;- double b &lt;- 9 (链式声明, 自动类型转换)
 - a &lt;-&gt; b                (交换变量 a 和 b)
 - define any x           (仅声明，赋值为 null)
-- ref a &lt;- b             (已移除: ECL 0.1.0 新内存模型起，静态检查报错
+- ref a &lt;- b             (已移除: pcrn 0.1.0 新内存模型起，静态检查报错
                           「ref 已移除」；请直接用 a &lt;- b 做深拷贝)
 - const MAX &lt;- 999       (常量声明, 修改会抛出 ConstChangingError)</code></pre><h2 id="ch2">二、 基础类型</h2><h3>标量型</h3><pre><code>  - int:     整数 (任意精度)
   - i64:     64位整数 (固定宽度, 溢出回绕)
@@ -352,7 +352,7 @@ end
   - 泛型函数体内部的类型检查放宽（T 具体类型未知），特化后会按具体类型
     重新编译一遍；所以真正的类型错误由编译期特化那一遍兜底。
   - 泛型之间可以互相调用（包括递归），特化层级超过 50 层报错。</code></pre><h3>编译器/缓存</h3><pre><code>* 编译器/缓存
-  - 特化发生在编译期（.eclc 里只有 f__int / f__float，没有模板），
+  - 特化发生在编译期（.pcrnc 里只有 f__int / f__float，没有模板），
     解释执行和 AOT 走同一份特化结果；AOT 下就是普通裸函数，零装箱。
   - AOT 与解释器的结果逐字节一致。</code></pre><h3>生成器（yield）</h3><pre><code>8. 生成器（yield）
 def gen() -&gt; generator:
@@ -524,7 +524,7 @@ end</code></pre><h3>raise 的几种写法</h3><pre><code>* raise 的几种写法
   except MyErr as e:            # e 就是这个实例
       print(e.kind, str(e))     # TypeError TypeError: boom
   end
-  - 匹配规则：`except X` 依次尝试「异常类名」「ECL 基类链」「内建异常基类名」；
+  - 匹配规则：`except X` 依次尝试「异常类名」「pcrn 基类链」「内建异常基类名」；
     `except Exception` 兜底匹配一切。
   - 所以 class MyIOErr(ValueError) 抛出来的实例，能被 except ValueError 接住。
   - 没匹配到的 except 会把异常继续向外抛（finally 照常执行）。
@@ -551,7 +551,7 @@ from math import square
 square(5)               # 直接使用，不加前缀</code></pre><h3>命名规则</h3><pre><code>* 命名规则
   - 模块内成员以「模块名_成员名」的扁平形式暴露到当前命名空间。
   - 不使用点号访问（没有 math.square 这种写法）。
-  - 模块内的类同样遵循此规则：lib/py.ecl 里的 class py，
+  - 模块内的类同样遵循此规则：lib/py.pcrn 里的 class py，
     导入后以 py_py 的名字可见（模块名 py + 类名 py）。
   - 命名约定「模块名_成员名」是文档建议，编译器只检查
     目标名字是否存在。</code></pre><h2 id="ch10">十、 @@ 外部语言执行</h2><h3>语法</h3><pre><code>* 语法
@@ -563,7 +563,7 @@ square(5)               # 直接使用，不加前缀</code></pre><h3>命名规�
   - 该类必须实现 __exec__(str code) 方法，或实现 __asm__（编译期内联）。
   - 编译器只做语法糖转换，不解析外部语言语法。
   - 目标类没有 __asm__ 时，脱糖后是普通的类实例化 + 方法调用，走现有 IR。</code></pre><h3>前置条件</h3><pre><code>* 前置条件
-  - 必须先 import 对应模块（如 import py 加载 lib/py.ecl）。
+  - 必须先 import 对应模块（如 import py 加载 lib/py.pcrn）。
   - 目标类必须实现 __exec__ 或 __asm__，否则检查器报错。
   - 没有 import 就使用 @@X，检查器报错。</code></pre><h3>返回值</h3><pre><code>* 返回值
   - __exec__ 返回 none：代码直接执行，副作用为输出。
@@ -578,14 +578,14 @@ square(5)               # 直接使用，不加前缀</code></pre><h3>命名规�
     返回的 str 原样嵌入为 func_&lt;类名&gt;__asm__ PROC。
   - __asm__ 无实例参数，返回值只依赖编译期可用的常量。
   - __asm__ 在编译期执行一次，其副作用（print 等）在编译时体现。
-  - @@X(args...) 编译期路由：X 有 __asm__ → 直接 call（按 EclFunc ABI）；
+  - @@X(args...) 编译期路由：X 有 __asm__ → 直接 call（按 PcrnFunc ABI）；
     否则脱糖为 X().__exec__(args...)（旧语义）。
   - shadow space / 栈帧由 asm 手写者自行负责。
   - 只有 AOT 编译（--target asm/exe/dll）会内联 __asm__；解释执行时若目标类
     同时实现了 __exec__，回退到旧脱糖语义，否则报「只有 AOT 编译支持」的编译错误。
   - 建议同时实现 __exec__ 和 __asm__：同一个 @@ 调用点解释执行走 __exec__、
     AOT 走 __asm__，两边行为一致（双模式类）。
-  - 继承了 __asm__ 的子类不算「有 __asm__」（内联函数按类名生成）。</code></pre><h3>func_&lt;类名&gt;__asm__ 的调用约定（EclFunc ABI）</h3><pre><code>* func_&lt;类名&gt;__asm__ 的调用约定（EclFunc ABI）
+  - 继承了 __asm__ 的子类不算「有 __asm__」（内联函数按类名生成）。</code></pre><h3>func_&lt;类名&gt;__asm__ 的调用约定（PcrnFunc ABI）</h3><pre><code>* func_&lt;类名&gt;__asm__ 的调用约定（PcrnFunc ABI）
   rcx = 结果 Value 指针（16 字节 tag+val），asm 须写入返回值
   rdx = 参数数组（每参数 16 字节 Value），args[0] = @@ 的第一个实参
   r8  = 参数个数
@@ -608,8 +608,8 @@ square(5)               # 直接使用，不加前缀</code></pre><h3>命名规�
   - 旧的 __exec__ 路径无需 C ABI、DLL 或编译器特殊处理；
     __asm__ 是唯一的编译期特例，要求 AOT 编译。</code></pre><h3>与 dll_import 的区别</h3><pre><code>* 与 dll_import 的区别
   - dll_import 调用原生 DLL，走 C ABI。
-  - @@ 调用 ECL 写的解释器/解析器，纯 ECL 对象和方法。
-  - __asm__ 生成的是本模块内的原生函数，既不是 DLL 调用也不是 ECL 调用。
+  - @@ 调用 pcrn 写的解释器/解析器，纯 pcrn 对象和方法。
+  - __asm__ 生成的是本模块内的原生函数，既不是 DLL 调用也不是 pcrn 调用。
   - 三者可以共存。</code></pre><h2 id="ch11">十一、 match-case</h2><pre><code>match expr:
     case pattern1:
         # 代码
@@ -803,7 +803,7 @@ struct RECT:
 end</code></pre><h3>语义</h3><pre><code>* 语义
   - struct 是值类型，字段按声明顺序布局，对齐规则同 C。
   - 字段类型: bool / i32 / i64 / int / float / double / str / cstr / wstr / ptr / 嵌套 struct。
-  - 在 ECL 里用 dict 表示: {"x": 0, "y": 0}。
+  - 在 pcrn 里用 dict 表示: {"x": 0, "y": 0}。
   - struct 实例可作为普通变量类型使用，也可作为 dll_import 的函数签名类型。</code></pre><h3>构造与字段访问</h3><pre><code>* 构造与字段访问
   - 构造: pt &lt;- POINT()        （生成对应布局的实例）
   - 读字段: pt.x
@@ -818,7 +818,7 @@ end</code></pre><h3>语义</h3><pre><code>* 语义
   - float → 4 字节
   - 嵌套 struct 按内层大小对齐</code></pre><h3>约束</h3><pre><code>* 约束
   - struct 不参与 --target dll 导出（导出函数只接受 C ABI 标量类型）。
-  - struct 实例在 ECL 里以 dict 形式承载，但 sizeof / is 按类型名语义处理。</code></pre><h2 id="ch17">十七、 dll_import (动态链接库)</h2><pre><code>dll_import "user32.dll":
+  - struct 实例在 pcrn 里以 dict 形式承载，但 sizeof / is 按类型名语义处理。</code></pre><h2 id="ch17">十七、 dll_import (动态链接库)</h2><pre><code>dll_import "user32.dll":
     def MessageBoxW(int hwnd, str text, str caption, int flags) -&gt; int
     def GetCursorPos(ptr POINT point) -&gt; int
     def GetWindowRect(int hwnd, out RECT rect) -&gt; int
@@ -847,9 +847,9 @@ end</code></pre><h3>语义</h3><pre><code>* 语义
   - 函数找不到 → AttributeError
   - 调用失败 → OSError</code></pre><h3>安全</h3><pre><code>* 安全
   - REPL 默认允许 dll_import，可用 --no-dll 禁用。
-  - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python main.py compile test.ecl --target asm    # 生成 .asm
-python main.py compile test.ecl --target exe    # 生成 .exe
-python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--target asm</h3><pre><code>* --target asm
+  - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python main.py compile test.pcrn --target asm    # 生成 .asm
+python main.py compile test.pcrn --target exe    # 生成 .exe
+python main.py compile test.pcrn --target dll    # 生成 .dll</code></pre><h3>--target asm</h3><pre><code>* --target asm
   - 只生成 .asm，不汇编、不链接。</code></pre><h3>--target exe</h3><pre><code>* --target exe
   - 生成独立可执行文件，无 CRT，/ENTRY:startup。
   - main 是入口，`startup` 调 `main` 后 `ExitProcess`。</code></pre><h3>--target dll</h3><pre><code>* --target dll
@@ -858,7 +858,7 @@ python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--
     int / i64 / i32 / float / double / bool / str / cstr / ptr / none。
   - list / dict / tuple / class / struct 不能作为导出函数的参数/返回值。
   - 类方法不导出（没有 C ABI 的 self）。
-  - str 导出为 wchar_t*，由 ECL 分配、宿主释放。
+  - str 导出为 wchar_t*，由 pcrn 分配、宿主释放。
   - 异常在 C ABI 边界上 abort + 打印，不跨边界传播。
   - .dll 里的 dll_import 仍然可用（运行时 LoadLibrary）。
   - 无 CRT，/DLL /NOENTRY /NODEFAULTLIB。
@@ -902,23 +902,23 @@ python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--
    - break / continue 只能在循环体内（match 内的 break 除外，见第十一节）。
    - goto / label 不能跨函数。
    - public / private 仅在 class 内或 DLL 导出时有效。
-   - ref 已移除（ECL 0.1.0 新内存模型）；请直接用 a &lt;- b 做深拷贝。
+   - ref 已移除（pcrn 0.1.0 新内存模型）；请直接用 a &lt;- b 做深拷贝。
    - using 不能跨函数，块结束失效。
 7. self 是隐式的:
    - 方法定义里不写 self，self 不占参数位置。
    - 方法体里直接使用 self，指向当前实例。
    - 方法调用 obj.method() 不传 self。
-8. struct / dll_import 只用于和原生 DLL 交互，不影响纯 ECL 代码；
+8. struct / dll_import 只用于和原生 DLL 交互，不影响纯 pcrn 代码；
    struct 实例本身也可以作为普通变量使用（见第十六章）。
 9. i32 只用于 struct 字段和 dll_import 签名，普通变量用 int / i64。
-10. cstr / ptr 只用于 dll_import 签名，普通 ECL 代码用 str / int。
-11. dll_import 声明的函数名和 ECL 函数名冲突时，检查器报错。
+10. cstr / ptr 只用于 dll_import 签名，普通 pcrn 代码用 str / int。
+11. dll_import 声明的函数名和 pcrn 函数名冲突时，检查器报错。
 12. DLL 函数调用失败（参数类型不匹配、内存访问违规）会崩溃进程，
-    而不是抛 ECL 异常——这是原生调用的固有风险。
+    而不是抛 pcrn 异常——这是原生调用的固有风险。
 13. --target dll 和 dll_import 是两个方向：
-    - --target dll：ECL 编译成 DLL，给宿主调用。
-    - dll_import：ECL 运行时调用外部 DLL。
-    两者可以同时使用：ECL 编译成 DLL 后，内部仍可 dll_import 其他 DLL。
+    - --target dll：pcrn 编译成 DLL，给宿主调用。
+    - dll_import：pcrn 运行时调用外部 DLL。
+    两者可以同时使用：pcrn 编译成 DLL 后，内部仍可 dll_import 其他 DLL。
 14. @@ 是纯语法糖:
     - @@X(code) 脱糖为 X().__exec__(code)，X 是扁平类名。
     - 例外：X 实现了 __asm__ 时改为编译期内联（AOT），不实例化 X。
@@ -936,17 +936,17 @@ python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--
     - 实现：编译器在每条语句、每个调用和下标表达式前发一条 ('pos', 行, 列)；
       解释器把它记在 VM 上、异常抛出时补进异常对象；AOT 生成
       runtime_set_pos 调用，由运行时在崩溃时打印。
-    - str(e)（ECL 代码里拿到的异常文本）不受影响，仍是「类型: 消息」，
+    - str(e)（pcrn 代码里拿到的异常文本）不受影响，仍是「类型: 消息」，
       行列号只出现在程序崩溃的那行报错里。
     - debug / release（仅 AOT 编译）：
-        python ecl.py compile x.ecl              # debug（默认）：报错带 [行 X, 列 Y]
-        python ecl.py compile x.ecl --release    # release：报错不带行列号
+        python pcrn.py compile x.pcrn              # debug（默认）：报错带 [行 X, 列 Y]
+        python pcrn.py compile x.pcrn --release    # release：报错不带行列号
       release 下编译器根本不发 ('pos', 行, 列) 指令，所以既没有
       runtime_set_pos 调用，也没有位置信息（体积/速度略优）。
-      runtime.c 也会用 -DECL_RELEASE 单独编一份（runtime.release.obj），
+      runtime.c 也会用 -DPCRN_RELEASE 单独编一份（runtime.release.obj），
       记录/打印行列号的代码整块不编进去。
       解释执行（run）始终是 debug，等价于带行列号。
-      .eclc 缓存会把 release 记进 header flags（bit1），debug/release
+      .pcrnc 缓存会把 release 记进 header flags（bit1），debug/release
       缓存不会互相混用。
     - 退出码：解释器 run 遇到运行时错误退出码为 1，和 AOT 程序崩溃一致。</code></pre><h3>固定长度 list 初始化数量校验</h3><pre><code>16. 固定长度 list 初始化数量校验:
     - list[N] int 声明固定长度 N，初始化时元素数量必须等于 N。
@@ -971,7 +971,7 @@ python main.py compile test.ecl --target dll    # 生成 .dll</code></pre><h3>--
     - `free(a)` 只释放 `a` 的副本，不影响通过 `b &lt;- a` 拷贝出来的 `b`；
       对已经为 `null` 的变量再 `free` 是 no-op。
     - 生命周期由程序员显式 `free` 管理，或由进程退出统一回收。</code></pre>
-<footer>ECL 0.2.3 · 完整语法库 · 由 语法库.txt 自动生成</footer>
+<footer>pcrn 0.2.3 · 完整语法库 · 由 语法库.txt 自动生成</footer>
 </main>
 </div>
 <script>

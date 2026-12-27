@@ -6,19 +6,19 @@ labels: bug
 assignees: ''
 ---
 ## 环境信息
-- ECL 版本或 commit: <!-- 例如 v0.1.0 / a1b2c3d -->
+- pcrn 版本或 commit: <!-- 例如 v0.1.0 / a1b2c3d -->
 - 运行方式: 
-  - [ ] 解释器(python ecl.py run)
+  - [ ] 解释器(python pcrn.py run)
   - [ ] REPL
   - [ ] AOT 编译产物(exe)
   - [ ] AOT 编译产物(dll，由宿主调用)
   - [ ] dump / load 缓存操作
 - 操作系统: <!-- 例如 Windows 11 23H2 / Windows Server 2022 -->
 - Python 版本(解释模式): <!-- 例如 3.11.8 -->
-- AOT 工具链(如相关): <!-- 例如 uasm64 + lld-link，或 MSVC ml64/cl/link -->
+- AOT 工具链(如相关): <!-- 例如 uasm.py + link.py；仅 runtime.c 需要 clang-cl.exe -->
 ## 复现步骤
-```ecl
-# test.ecl —— 最小可复现代码
+```pcrn
+# test.pcrn —— 最小可复现代码
 # 请尽量精简到十几行以内，去掉与问题无关的部分
 def f(x) -> int:
     return x + 1
@@ -27,7 +27,7 @@ print(f(1))
 ```
 复现命令: 
 ```bash
-python ecl.py run test.ecl --verbose
+python pcrn.py run test.pcrn --verbose
 ```
 ## 期望结果
 
@@ -43,7 +43,7 @@ python ecl.py run test.ecl --verbose
 - [ ] AOT 模式下能复现(compile --target exe 后运行产物)
 - [ ] 只有 AOT 模式下有问题，解释器正常
 - [ ] 只有解释器模式下有问题，AOT 正常
-- [ ] 涉及缓存(删除 .eclc 后问题消失/出现)
+- [ ] 涉及缓存(删除 .pcrnc 后问题消失/出现)
 - [ ] 涉及 dll_import / struct 布局
 - [ ] 涉及 DLL 导出(--target dll)
 
@@ -56,7 +56,7 @@ python ecl.py run test.ecl --verbose
 
 - [ ] 生成的 .asm 片段(出错函数附近即可)
 
-- [ ] dump test.aot.eclc --flat 的输出
+- [ ] dump test.aot.pcrnc --flat 的输出
 
 - [ ] 汇编器/链接器的完整报错
 

@@ -1,7 +1,7 @@
 # ============================================================
 # test6：__asm__ 综合
-#   python ecl.py run     test/test6.ecl                       # 走 __exec__
-#   python ecl.py compile test/test6.ecl -o test/test6.exe     # AOT 走 __asm__
+#   python pcrn.py run     test/test6.pcrn                       # 走 __exec__
+#   python pcrn.py compile test/test6.pcrn -o test/test6.exe     # AOT 走 __asm__
 #   test/test6.exe
 # 覆盖：多实参、零实参、同一类多方法共存、编译期 print、普通方法混用、
 #       返回值既可以是 none 也可以是真实 Value。

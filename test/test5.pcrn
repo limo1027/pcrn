@@ -1,7 +1,7 @@
 # ============================================================
 # test5：__asm__ 编译期求值
-#   python ecl.py run     test/test5.ecl                       # 走 __exec__
-#   python ecl.py compile test/test5.ecl -o test/test5.exe     # AOT 走 __asm__
+#   python pcrn.py run     test/test5.pcrn                       # 走 __exec__
+#   python pcrn.py compile test/test5.pcrn -o test/test5.exe     # AOT 走 __asm__
 #   test/test5.exe
 # 验证：__asm__ 方法体由解释器在编译期跑一次，for 循环拼字符串可用，
 #       副作用（print）在**编译时**输出（只在 AOT 编译时出现），

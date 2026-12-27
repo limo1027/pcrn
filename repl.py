@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ECL REPL —— 纯交互层,不 import compiler/vm。
+pcrn REPL —— 纯交互层,不 import compiler/vm。
 
 启动方式:
-    1) 由 main 注入执行函数:  ecl_repl.main(run_fragment)
-    2) 独立启动:             python ecl_repl.py [file.ecl]
+    1) 由 main 注入执行函数:  pcrn_repl.main(run_fragment)
+    2) 独立启动:             python pcrn_repl.py [file.pcrn]
        (自动从 main 构造 runner,Interpreter 里没有 compiler)
 
 run_fragment(source) 契约:
-    - 执行一段 ECL 源码(编译 + run_bytecode)
+    - 执行一段 pcrn 源码(编译 + run_bytecode)
     - 复用同一个 Interpreter(会话状态跨行保留)
-    - 失败时抛 EclException 或其它异常,由 REPL 捕获打印
+    - 失败时抛 PcrnException 或其它异常,由 REPL 捕获打印
     - 返回值忽略
 """
 
@@ -19,8 +19,8 @@ import os
 import sys
 import time
 
-ECL_VERSION = "0.2.0"
-HISTFILE = os.path.expanduser("~/.ecl_history")
+PCRN_VERSION = "0.2.0"
+HISTFILE = os.path.expanduser("~/.pcrn_history")
 
 # ============================================================
 # 补全词表
@@ -48,7 +48,7 @@ BUILTIN_NAMES = [
 def build_default_runner():
     """独立启动时用。编译旁路缓存,Interpreter 全会话共享。"""
     from interpreter import Interpreter
-    from ecl import compile_with_cache   # ← 你 compile_with_cache 所在模块名
+    from pcrn import compile_with_cache   # ← 你 compile_with_cache 所在模块名
 
     interp = Interpreter()
 
@@ -67,7 +67,7 @@ def build_default_runner():
 
 
 # ============================================================
-# 块检测:ECL 用显式 end,好判
+# 块检测:pcrn 用显式 end,好判
 # ============================================================
 BLOCK_OPEN = (
     "def ", "class ", "struct ", "if ", "elif ", "else", "while ", "for ",
@@ -94,7 +94,7 @@ def line_is_end(line):
 
 def line_closes_open_block(buf):
     """buf 是已收集的行列表。最后一行是 end 就认为块可能闭合。
-    ECL 无缩进依赖,end 数量配对即可:统计 open 与 end。"""
+    pcrn 无缩进依赖,end 数量配对即可:统计 open 与 end。"""
     opens = 0
     for ln in buf:
         s = _strip_comment(ln)
@@ -108,7 +108,7 @@ def line_closes_open_block(buf):
 # ============================================================
 # REPL 主体
 # ============================================================
-class ECLRepl:
+class PcrnRepl:
     PS1 = ">>> "
     PS2 = "..  "
 
@@ -135,7 +135,7 @@ class ECLRepl:
         return True
 
     def print_error(self, e):
-        """EclException 打 ECL 风格 traceback;其它异常打解释器 bug 报告"""
+        """PcrnException 打 pcrn 风格 traceback;其它异常打解释器 bug 报告"""
         line = getattr(e, "line", None)
         exc_type = getattr(e, "exc_type", None)
         msg = getattr(e, "message", None)
@@ -168,11 +168,11 @@ class ECLRepl:
         if s.startswith("save"):
             parts = s.split(maxsplit=1)
             if len(parts) < 2:
-                print('# Usage: save "filename.ecl"')
+                print('# Usage: save "filename.pcrn"')
                 return True
             fname = parts[1].strip().strip('"').strip("'")
-            if not fname.endswith(".ecl"):
-                fname += ".ecl"
+            if not fname.endswith(".pcrn"):
+                fname += ".pcrn"
             with open(fname, "w", encoding="utf-8") as f:
                 f.write("\n".join(self.session_log) + "\n")
             print(f"# Saved {len(self.session_log)} statements to {fname}")
@@ -181,7 +181,7 @@ class ECLRepl:
         if s.startswith("load"):
             parts = s.split(maxsplit=1)
             if len(parts) < 2:
-                print('# Usage: load "filename.ecl"')
+                print('# Usage: load "filename.pcrn"')
                 return True
             fname = parts[1].strip().strip('"').strip("'")
             if not os.path.exists(fname):
@@ -237,14 +237,14 @@ class ECLRepl:
 
     def print_repl_help(self):
         print(f"""
-ECL {ECL_VERSION} REPL Help
+pcrn {PCRN_VERSION} REPL Help
 ────────────────────────
 - Press Enter to execute an expression; use print to view results
 - Lines starting with def/class/if/while/for/match/try enter multiline mode; end with end
 - Ctrl+C cancels the current line/block; session state is preserved
 Commands:
-  save "f.ecl"    Save successful statements from this session
-  load "f.ecl"    Execute a file and keep state
+  save "f.pcrn"    Save successful statements from this session
+  load "f.pcrn"    Execute a file and keep state
   timeit <expr>   Time an expression (average over 100 runs)
   ?x              Execute x and display it
   dir()           List current globals (handled by the interpreter)
@@ -261,7 +261,7 @@ Commands:
     def repl(self):
         session = self._make_prompt()
 
-        print(f"ECL {ECL_VERSION} (repl) on {sys.platform}")
+        print(f"pcrn {PCRN_VERSION} (repl) on {sys.platform}")
         print("Type help for help, exit to quit")
 
         while True:
@@ -338,7 +338,7 @@ def main(run_fragment=None):
     if run_fragment is None:
         run_fragment = build_default_runner()
 
-    repl = ECLRepl(run_fragment)
+    repl = PcrnRepl(run_fragment)
 
     # 命令行参数:启动时先执行一个文件
     if len(sys.argv) > 1:

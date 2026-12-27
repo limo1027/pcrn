@@ -1,117 +1,117 @@
 {
-    "name": "ecl-language",
-    "displayName": "ECL Language Support",
-    "description": "ECL (Easy Control Language) syntax highlighting, LSP, run/AOT compile, and .eclc disassembly preview",
+    "name": "pcrn-language",
+    "displayName": "pcrn Language Support",
+    "description": "pcrn (Readable Native, Python and C) syntax highlighting, LSP, run/AOT compile, and .pcrnc disassembly preview",
     "version": "0.3.1",
     "publisher": "lq",
     "engines": { "vscode": "^1.80.0" },
     "categories": ["Programming Languages"],
     "activationEvents": [
-        "onLanguage:ecl",
-        "onCustomEditor:ecl.eclcViewer",
-        "onCommand:ecl.run",
-        "onCommand:ecl.compile",
-        "onCommand:ecl.dump"
+        "onLanguage:pcrn",
+        "onCustomEditor:pcrn.pcrncViewer",
+        "onCommand:pcrn.run",
+        "onCommand:pcrn.compile",
+        "onCommand:pcrn.dump"
     ],
     "main": "./extension.js",
     "contributes": {
         "languages": [
             {
-                "id": "ecl",
-                "aliases": ["ECL", "ecl"],
-                "extensions": [".ecl"],
+                "id": "pcrn",
+                "aliases": ["pcrn", "PCRN"],
+                "extensions": [".pcrn"],
                 "configuration": "./language-configuration.json"
             },
             {
-                "id": "eclc",
-                "aliases": ["ECLC Bytecode", "eclc"],
-                "extensions": [".eclc"]
+                "id": "pcrnc",
+                "aliases": ["pcrnc Bytecode", "pcrnc"],
+                "extensions": [".pcrnc"]
             }
         ],
         "grammars": [
-            { "language": "ecl", "scopeName": "source.ecl", "path": "./syntaxes/ecl.tmLanguage.json" },
-            { "language": "eclc", "scopeName": "source.eclc", "path": "./syntaxes/eclc.tmLanguage.json" }
+            { "language": "pcrn", "scopeName": "source.pcrn", "path": "./syntaxes/pcrn.tmLanguage.json" },
+            { "language": "pcrnc", "scopeName": "source.pcrnc", "path": "./syntaxes/pcrnc.tmLanguage.json" }
         ],
         "customEditors": [
             {
-                "viewType": "ecl.eclcViewer",
-                "displayName": "ECLC Disassembly Preview",
-                "selector": [{ "filenamePattern": "*.eclc" }],
+                "viewType": "pcrn.pcrncViewer",
+                "displayName": "pcrnc Disassembly Preview",
+                "selector": [{ "filenamePattern": "*.pcrnc" }],
                 "priority": "default"
             }
         ],
         "commands": [
             {
-                "command": "ecl.run",
+                "command": "pcrn.run",
                 "title": "Run Current File",
-                "category": "ECL",
+                "category": "pcrn",
                 "icon": "$(play)"
             },
             {
-                "command": "ecl.compile",
+                "command": "pcrn.compile",
                 "title": "AOT Compile and Run",
-                "category": "ECL",
+                "category": "pcrn",
                 "icon": "$(debug-start)"
             },
             {
-                "command": "ecl.dump",
-                "title": "View .eclc Structure",
-                "category": "ECL"
+                "command": "pcrn.dump",
+                "title": "View .pcrnc Structure",
+                "category": "pcrn"
             }
         ],
         "menus": {
             "editor/title/run": [
                 {
-                    "command": "ecl.run",
-                    "when": "editorLangId == ecl",
+                    "command": "pcrn.run",
+                    "when": "editorLangId == pcrn",
                     "group": "navigation@1"
                 },
                 {
-                    "command": "ecl.compile",
-                    "when": "editorLangId == ecl",
+                    "command": "pcrn.compile",
+                    "when": "editorLangId == pcrn",
                     "group": "navigation@2"
                 }
             ],
             "editor/context": [
                 {
-                    "command": "ecl.run",
-                    "when": "editorLangId == ecl",
+                    "command": "pcrn.run",
+                    "when": "editorLangId == pcrn",
                     "group": "navigation@1"
                 },
                 {
-                    "command": "ecl.compile",
-                    "when": "editorLangId == ecl",
+                    "command": "pcrn.compile",
+                    "when": "editorLangId == pcrn",
                     "group": "navigation@2"
                 },
                 {
-                    "command": "ecl.dump",
-                    "when": "resourceExtname == .eclc",
+                    "command": "pcrn.dump",
+                    "when": "resourceExtname == .pcrnc",
                     "group": "navigation@3"
                 }
             ],
             "explorer/context": [
                 {
-                    "command": "ecl.dump",
-                    "when": "resourceExtname == .eclc",
+                    "command": "pcrn.dump",
+                    "when": "resourceExtname == .pcrnc",
                     "group": "navigation@2"
                 }
             ],
             "commandPalette": [
-                { "command": "ecl.run" },
-                { "command": "ecl.compile" },
-                { "command": "ecl.dump" }
+                { "command": "pcrn.run" },
+                { "command": "pcrn.compile" },
+                { "command": "pcrn.dump" }
             ]
         },
         "keybindings": [
             {
-                "command": "ecl.run",
+                "command": "pcrn.run",
                 "key": "ctrl+f5",
-                "when": "editorLangId == ecl"
+                "when": "editorLangId == pcrn"
             },
             {
-                "command": "ecl.compile",
+                "command": "pcrn.compile",
                 "key": "ctrl+shift+f5",
-                "when": "editorLangId == ecl"
+                "when": "editorLangId == pcrn"
             }
         ]
     }

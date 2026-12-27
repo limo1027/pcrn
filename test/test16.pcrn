@@ -1,7 +1,7 @@
 # ============================================================
 # test16：泛型函数（编译期特化成普通函数）
-#   python ecl.py run     test/test16.ecl
-#   python ecl.py compile test/test16.ecl -o test/test16.exe && test/test16.exe
+#   python pcrn.py run     test/test16.pcrn
+#   python pcrn.py compile test/test16.pcrn -o test/test16.exe && test/test16.exe
 #
 # 语法：def T[int, float] 名字(T a, T b) -> T:
 #   - 第一个标识符是类型占位符 T，方括号里是 T 允许特化成的具体类型

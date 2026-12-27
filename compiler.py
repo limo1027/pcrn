@@ -351,7 +351,7 @@ class Compiler:
                 search_paths.append(pathlib.Path(dir_name))
             module_path = None
             for base in search_paths:
-                candidate = base / (module_name + '.ecl')
+                candidate = base / (module_name + '.pcrn')
                 if candidate.exists():
                     module_path = candidate
                     break
@@ -794,7 +794,7 @@ class Compiler:
             return
         if stmt.is_ref:
             raise CompileError(
-                "ref has been removed (ECL 0.1.0 new memory model); use a <- b directly for a deep copy", stmt)
+                "ref has been removed (pcrn 0.1.0 new memory model); use a <- b directly for a deep copy", stmt)
         if stmt.value is not None:
             src = self.compile_expr(stmt.value)
         else:
@@ -1319,7 +1319,7 @@ class Compiler:
     def _build_generator_machine(self, stmt, is_method=False, base_names=()):
         """把生成器函数体降级成一个内部类：
 
-        class __ecl_gen_name_N:
+        class __pcrn_gen_name_N:
             __state 字段：0=入口，1..n=第 n 个 yield 之后，-1=耗尽
             __gv_* 字段：原函数的局部变量/参数（挂起时保存）
             __gt_* 字段：IR 临时变量（yield 表达式中间值，挂起时保存）
@@ -1328,7 +1328,7 @@ class Compiler:
         """
         root = self._root()
         root.gen_counter = getattr(root, 'gen_counter', 0) + 1
-        helper_name = f"__ecl_gen_{stmt.name}_{root.gen_counter}"
+        helper_name = f"__pcrn_gen_{stmt.name}_{root.gen_counter}"
         clean_params, defaults = self._clean_params(stmt)
 
         # 1) 先把原函数体按正常函数/方法编译成 IR（含 yield 指令）
@@ -1338,7 +1338,7 @@ class Compiler:
         capture_map = {n: f"__cap_{helper_name}_{n}" for n in captured}
         sub.last_name_map = dict(self.force_globals)
         sub.force_globals = capture_map
-        owner_local = (f'__ecl_owner_{root.gen_counter}'
+        owner_local = (f'__pcrn_owner_{root.gen_counter}'
                        if is_method else None)
         if is_method:
             sub.var_types['self'] = None
@@ -2772,7 +2772,7 @@ class Compiler:
                         expr, expr.func.name):
                 return self.compile_generic_call(expr, expr.func.name)
             # 基类内建异常的 __init__：Python 里 super().__init__(msg) 的写法。
-            # ECL 没有 args 元组，就记到实例的隐藏属性 __exc_text__ 上，
+            # pcrn 没有 args 元组，就记到实例的隐藏属性 __exc_text__ 上，
             # 类没定义 __str__ 时用它当 str(实例) 的结果。
             if (isinstance(expr.func, Attribute)
                     and isinstance(expr.func.obj, Variable)

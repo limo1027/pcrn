@@ -1,5 +1,5 @@
 # ============================================================
-# gui_demo.ecl —— GUI 弹窗标准库模块
+# gui_demo.pcrn —— GUI 弹窗标准库模块
 # 依赖：user32.dll / comdlg32.dll / kernel32.dll (Windows)
 # 零编译器改动：缓冲区用 VirtualAlloc 手搓，
 # 结果用 lstrcpynW 返回值取回，filter 手工逐段写入缓冲区

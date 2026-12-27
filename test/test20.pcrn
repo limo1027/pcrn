@@ -1,7 +1,7 @@
 # ============================================================
 # test20：函数装饰器（@something def func(): ... end）
-#   python ecl.py run test/test20.ecl
-#   python ecl.py compile test/test20.ecl -o test/temp/test20.exe && test/temp/test20.exe
+#   python pcrn.py run test/test20.pcrn
+#   python pcrn.py compile test/test20.pcrn -o test/temp/test20.exe && test/temp/test20.exe
 #
 # @something 脱糖为：
 #   def func(): ... end
@@ -87,8 +87,8 @@ def greet(name, punct = "!"):
     return "hi " + name + punct
 end
 
-check("decorated function keeps default argument", greet("ecl") == "hi ecl!")
-check("decorated function accepts explicit argument", greet("ecl", "?") == "hi ecl?")
+check("decorated function keeps default argument", greet("pcrn") == "hi pcrn!")
+check("decorated function accepts explicit argument", greet("pcrn", "?") == "hi pcrn?")
 
 # ---------- 装饰器在 def 时执行一次 ----------
 deco_calls <- 0

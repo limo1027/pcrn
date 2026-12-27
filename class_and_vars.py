@@ -1,4 +1,4 @@
-"""ECL 的 AST 节点、运行时值类型与语言常量。
+"""pcrn 的 AST 节点、运行时值类型与语言常量。
 
 本文件同时被词法/语法/检查/编译/VM/解释器使用，保持零依赖。
 """
@@ -155,7 +155,7 @@ class AddressOf(Expr):
 class IsCheck(Expr):
     """`x is Type` / `x is not Type`：isinstance 语义的类型判断。
 
-    右边只能是类型名/类名（int、str、none、null、list… 或 ECL 类名），
+    右边只能是类型名/类名（int、str、none、null、list… 或 pcrn 类名），
     走和 `match case <类型>` 同一套 `is_type` 判定。
     """
     value: Expr
@@ -608,7 +608,7 @@ class Cell:
 
 
 class NullValue:
-    """ECL 的 null：空指针（未初始化 / 已释放），不能作为右值/返回值。"""
+    """pcrn 的 null：空指针（未初始化 / 已释放），不能作为右值/返回值。"""
     _instance = None
 
     def __new__(cls):
@@ -627,7 +627,7 @@ class NullValue:
 
 
 class UnknownValue:
-    """ECL 的 unknown：使用未声明变量得到的结果。"""
+    """pcrn 的 unknown：使用未声明变量得到的结果。"""
     _instance = None
 
     def __new__(cls):
@@ -984,7 +984,7 @@ class BigInt(int):
         return BigInt(round(int(self), int(ndigits)))
 
 
-class EclBuffer:
+class PcrnBuffer:
     """new_buffer(n) 返回的裸字节缓冲区。"""
 
     __slots__ = ('size', '_buf', '_addr')
@@ -1033,7 +1033,7 @@ class EclBuffer:
         return f"<buffer {self.size}>"
 
 
-class EclStruct:
+class PcrnStruct:
     """真 struct：字段值 + 可同步到 ctypes 的连续内存。"""
 
     __slots__ = ('type_name', 'info', 'values', '_obj')
@@ -1063,7 +1063,7 @@ class EclStruct:
 
     def clone(self):
         import copy
-        out = EclStruct.__new__(EclStruct)
+        out = PcrnStruct.__new__(PcrnStruct)
         out.type_name = self.type_name
         out.info = self.info
         out.values = copy.deepcopy(self.values)
@@ -1079,7 +1079,7 @@ class EclStruct:
         return f"<{self.type_name}>"
 
 
-class EclInstance:
+class PcrnInstance:
     def __init__(self, cls):
         self.cls = cls
         self.attrs = {}
@@ -1088,11 +1088,11 @@ class EclInstance:
         return f"<{self.cls.name} object>"
 
 
-class EclIterator:
+class PcrnIterator:
     """内建容器（list/dict/tuple/str/buffer）的迭代器。
 
     同时实现 Python 迭代协议（供 list()/sum() 等内置函数使用）和
-    ECL 的 __iter__ / __next__ 属性（由解释器转接）。
+    pcrn 的 __iter__ / __next__ 属性（由解释器转接）。
     """
     __slots__ = ('_it',)
 
@@ -1130,7 +1130,7 @@ class ScopeView:
         return f"<last {list(self.scope.keys())}>"
 
 
-class EclFunction:
+class PcrnFunction:
     def __init__(self, name, code, params, varargs, kwargs,
                  ret_type, interpreter, defaults=None, closure=None):
         self.name = name
@@ -1150,7 +1150,7 @@ class EclFunction:
         return f"<function {self.name}>"
 
 
-class EclOverload:
+class PcrnOverload:
     """同名函数按参数类型重载。"""
 
     def __init__(self, name, interpreter):
@@ -1174,11 +1174,11 @@ class EclOverload:
         return f"<overload {self.name}({len(self.functions)})>"
 
 
-class EclClass:
+class PcrnClass:
     def __init__(self, name, bases, methods, interpreter, exc_bases=()):
         self.name = name
-        self.bases = bases          # List[EclClass]
-        # 内建异常类型的基类名（如 ValueError/Exception）：它们不是 EclClass，
+        self.bases = bases          # List[PcrnClass]
+        # 内建异常类型的基类名（如 ValueError/Exception）：它们不是 PcrnClass，
         # 但要参与 except 的类型匹配。
         self.exc_bases = list(exc_bases)
         # name -> (code, params, varargs, kwargs, ret_type, defaults)
@@ -1194,7 +1194,7 @@ class EclClass:
             return None
         seen.add(id(self))
         for base in self.bases:
-            if isinstance(base, EclClass):
+            if isinstance(base, PcrnClass):
                 m = base.find_method(name, seen)
                 if m is not None:
                     return m
@@ -1204,7 +1204,7 @@ class EclClass:
         if name in self.exc_bases:
             return True
         for base in self.bases:
-            if isinstance(base, EclClass):
+            if isinstance(base, PcrnClass):
                 if base.name == name or base.has_base_named(name):
                     return True
         return False
@@ -1223,13 +1223,13 @@ class EclClass:
         if self.name == wanted or wanted in self.exc_bases:
             return True
         for base in self.bases:
-            if isinstance(base, EclClass) and base.matches_exception(wanted, _seen):
+            if isinstance(base, PcrnClass) and base.matches_exception(wanted, _seen):
                 return True
         return False
 
     def find_base_named(self, name):
         for base in self.bases:
-            if isinstance(base, EclClass):
+            if isinstance(base, PcrnClass):
                 if base.name == name:
                     return base
                 found = base.find_base_named(name)
@@ -1238,7 +1238,7 @@ class EclClass:
         return None
 
     def __call__(self, *args, **kwargs):
-        instance = EclInstance(self)
+        instance = PcrnInstance(self)
         instance.attrs['__class__'] = self
         # 类体里声明的属性（含继承链）先设置
         for body in self._class_bodies():
@@ -1257,7 +1257,7 @@ class EclClass:
                 return
             seen.add(id(cls))
             for base in cls.bases:
-                if isinstance(base, EclClass):
+                if isinstance(base, PcrnClass):
                     walk(base)
             body = cls.methods.get('__class_body__')
             if body is not None:
@@ -1281,8 +1281,8 @@ _NO_MAGIC = object()
 
 def clone_value(v):
     """`<-` 语义：深拷贝。函数/类/迭代器等不可变身份对象按引用共享。"""
-    if isinstance(v, EclBuffer):
-        out = EclBuffer.__new__(EclBuffer)
+    if isinstance(v, PcrnBuffer):
+        out = PcrnBuffer.__new__(PcrnBuffer)
         out.size = v.size
         if v._buf is None:
             out._buf = None
@@ -1292,10 +1292,10 @@ def clone_value(v):
             out._addr = ctypes.addressof(out._buf)
             ctypes.memmove(out._addr, v._addr, v.size)
         return out
-    if isinstance(v, EclStruct):
+    if isinstance(v, PcrnStruct):
         return v.clone()
-    if isinstance(v, EclInstance):
-        out = EclInstance(v.cls)
+    if isinstance(v, PcrnInstance):
+        out = PcrnInstance(v.cls)
         for k, val in v.attrs.items():
             out.attrs[k] = clone_value(val)
         return out
@@ -1318,16 +1318,16 @@ def destroy_value(v, _seen=None):
     oid = id(v)
     if oid in _seen:
         return
-    if isinstance(v, (EclBuffer, EclStruct, EclInstance, list, tuple, dict)):
+    if isinstance(v, (PcrnBuffer, PcrnStruct, PcrnInstance, list, tuple, dict)):
         _seen.add(oid)
-    if isinstance(v, EclBuffer):
+    if isinstance(v, PcrnBuffer):
         v.free()
-    elif isinstance(v, EclStruct):
+    elif isinstance(v, PcrnStruct):
         for val in list(v.values.values()):
             destroy_value(val, _seen)
         v.values.clear()
         v._obj = None
-    elif isinstance(v, EclInstance):
+    elif isinstance(v, PcrnInstance):
         for val in list(v.attrs.values()):
             destroy_value(val, _seen)
         v.attrs.clear()

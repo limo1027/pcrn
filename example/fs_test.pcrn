@@ -1,9 +1,9 @@
 # ============================================================
-# example/fs_test.ecl —— lib/fs.ecl 与 str 地址/字节构造功能测试
+# example/fs_test.pcrn —— lib/fs.pcrn 与 str 地址/字节构造功能测试
 #
 # 运行（在仓库根目录）：
-#   python ecl.py run example/fs_test.ecl
-#   python ecl.py compile example/fs_test.ecl --remove-output -o test/temp/fs_test.exe
+#   python pcrn.py run example/fs_test.pcrn
+#   python pcrn.py compile example/fs_test.pcrn --remove-output -o test/temp/fs_test.exe
 #   test/temp/fs_test.exe
 #
 # 测试文件/目录创建在当前工作目录，结束后自行清理。
@@ -24,7 +24,7 @@ delete_file(WORK_DIR + "\\inner.txt")
 delete_dir(WORK_DIR)
 
 # ---------- 1. 文本读写（UTF-8 字节） ----------
-TEXT <- "Hello, ECL! 你好\n"
+TEXT <- "Hello, pcrn! 你好\n"
 
 check("write_text writes", write_text(FILE_A, TEXT))
 check("exists sees the file", exists(FILE_A))

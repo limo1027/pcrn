@@ -1,7 +1,7 @@
 # ============================================================
 # test3：__asm__ 最小 ABI
-#   python ecl.py run     test/test3.ecl                       # 走 __exec__
-#   python ecl.py compile test/test3.ecl -o test/test3.exe     # AOT 走 __asm__
+#   python pcrn.py run     test/test3.pcrn                       # 走 __exec__
+#   python pcrn.py compile test/test3.pcrn -o test/test3.exe     # AOT 走 __asm__
 #   test/test3.exe
 # 验证：@@ 路由到 func_<类名>__asm__、rcx 结果指针可写、返回值是 none。
 # 期望：两种模式都是 通过: 3 失败: 0，且输出完全相同。

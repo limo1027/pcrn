@@ -1,4 +1,4 @@
-"""ECL struct 编译期布局计算（C 对齐规则）。
+"""pcrn struct 编译期布局计算（C 对齐规则）。
 
 字段类型：
     bool / i32 / float      4 字节

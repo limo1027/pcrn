@@ -48,7 +48,7 @@ class Parser:
     def _same_line(self):
         """当前 token 是否与上一个已消费 token 在同一行。
 
-        ECL 没有换行 token，语句靠语法边界区分；行首的 * 号
+        pcrn 没有换行 token，语句靠语法边界区分；行首的 * 号
         （例如赋值解包 *init, last <- ...）不能被当成上一行的乘号。
         """
         tok = self.current()

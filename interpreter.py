@@ -6,13 +6,13 @@ import sys
 from decimal import Decimal, InvalidOperation
 
 from class_and_vars import (
-    EclInstance, EclClass, EclFunction, EclOverload, Cell, NULL, UNKNOWN,
-    BaseProxy, ScopeView, I64, I32, BigInt, EclBuffer, EclStruct, WStr,
-    EclIterator, clone_value, destroy_value,
+    PcrnInstance, PcrnClass, PcrnFunction, PcrnOverload, Cell, NULL, UNKNOWN,
+    BaseProxy, ScopeView, I64, I32, BigInt, PcrnBuffer, PcrnStruct, WStr,
+    PcrnIterator, clone_value, destroy_value,
     _NO_MAGIC, MAGIC_METHODS, REVERSE_METHODS,
 )
 from vm import CodeObject, GlobalView, VM
-from errors import EclException, ReturnSignal, YieldSignal
+from errors import PcrnException, ReturnSignal, YieldSignal
 from class_and_vars import BUILTIN_EXC_NAMES
 
 # 内建异常类型名（都是 Exception 的子类）：用于 `is Exception` 判定
@@ -108,7 +108,7 @@ class Interpreter:
 
     def new_struct(self, name):
         registry = self._struct_registry()
-        return EclStruct(name, registry.get(name))
+        return PcrnStruct(name, registry.get(name))
 
     def get_library(self, path):
         from dll_support import NativeLibrary
@@ -177,7 +177,7 @@ class Interpreter:
                 and hasattr(obj, '__self__')
                 and getattr(obj, '__name__', '').startswith('_builtin_')):
             return obj.__name__[len('_builtin_'):]
-        if isinstance(obj, EclException):
+        if isinstance(obj, PcrnException):
             return obj.exc_type
         if isinstance(obj, I64):
             return 'i64'
@@ -203,20 +203,20 @@ class Interpreter:
             return 'tuple'
         if isinstance(obj, CodeObject):
             return 'code'
-        if isinstance(obj, EclBuffer):
+        if isinstance(obj, PcrnBuffer):
             return 'buffer'
-        if isinstance(obj, EclIterator):
+        if isinstance(obj, PcrnIterator):
             return 'iterator'
-        if isinstance(obj, EclStruct):
+        if isinstance(obj, PcrnStruct):
             return obj.type_name
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             # 编译器把生成器降级成内部类（带 __generator__ 标记方法）
             if obj.cls.find_method('__generator__') is not None:
                 return 'generator'
             return obj.cls.name
-        if isinstance(obj, EclClass):
+        if isinstance(obj, PcrnClass):
             return 'class'
-        if isinstance(obj, (EclFunction, EclOverload)):
+        if isinstance(obj, (PcrnFunction, PcrnOverload)):
             return 'function'
         if isinstance(obj, GlobalView):
             return 'global'
@@ -240,9 +240,9 @@ class Interpreter:
 
     def get_iter(self, obj, node=None):
         """`obj.__iter__()`：拿到迭代器（生成器返回自己）。"""
-        if isinstance(obj, EclIterator):
+        if isinstance(obj, PcrnIterator):
             return obj
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             method_stmt = obj.cls.find_method('__iter__')
             if method_stmt is not None:
                 return self.call_method_ir(method_stmt, obj, [], {})
@@ -252,17 +252,17 @@ class Interpreter:
                 f"object '{obj.cls.name}' is not iterable (no __iter__)",
                 node, 'TypeError')
         if isinstance(obj, dict):
-            return EclIterator(iter(list(obj.keys())))
-        if isinstance(obj, (list, tuple, str, EclBuffer)):
+            return PcrnIterator(iter(list(obj.keys())))
+        if isinstance(obj, (list, tuple, str, PcrnBuffer)):
             try:
-                return EclIterator(iter(obj))
+                return PcrnIterator(iter(obj))
             except TypeError:
                 pass
         self.error(
             f"{self._builtin_type(obj)} is not iterable", node, 'TypeError')
 
     def iter_next(self, it, node=None):
-        """`it.__next__()`：StopIteration 会作为 EclException 抛出。"""
+        """`it.__next__()`：StopIteration 会作为 PcrnException 抛出。"""
         method = self.get_attr_opt(it, '__next__')
         if method is NULL or not callable(method):
             self.error(
@@ -277,14 +277,14 @@ class Interpreter:
             self.error("iterator is exhausted", None, 'StopIteration')
 
     def _iter_values(self, obj):
-        """按 ECL 迭代协议把可迭代对象收集成 Python list（内置函数用）。"""
-        if isinstance(obj, EclInstance):
+        """按 pcrn 迭代协议把可迭代对象收集成 Python list（内置函数用）。"""
+        if isinstance(obj, PcrnInstance):
             it = self.get_iter(obj)
             out = []
             while True:
                 try:
                     out.append(self.iter_next(it))
-                except EclException as e:
+                except PcrnException as e:
                     if e.exc_type == 'StopIteration':
                         break
                     raise
@@ -313,7 +313,7 @@ class Interpreter:
             return "null"
         if obj is UNKNOWN:
             return "unknown"
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             method_stmt = obj.cls.find_method('__str__')
             if method_stmt is not None:
                 result = self.call_method_ir(method_stmt, obj, [], {})
@@ -432,7 +432,7 @@ class Interpreter:
             return []
         if obj is NULL or obj is UNKNOWN:
             self.error("cannot convert null/unknown to list", None, 'TypeError')
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             # 没有 __iter__ 的实例退回旧行为 [obj]
             if obj.cls.find_method('__iter__') is None \
                     and not callable(obj.attrs.get('__iter__')):
@@ -450,7 +450,7 @@ class Interpreter:
             self.error("cannot convert null/unknown to tuple", None, 'TypeError')
         if isinstance(obj, dict):
             return tuple(obj.keys())
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             if obj.cls.find_method('__iter__') is None \
                     and not callable(obj.attrs.get('__iter__')):
                 return (obj,)
@@ -491,9 +491,9 @@ class Interpreter:
             seq = args[0]
             if isinstance(seq, (list, tuple)):
                 args = tuple(seq)
-            elif isinstance(seq, EclInstance):
+            elif isinstance(seq, PcrnInstance):
                 args = tuple(self._iter_values(seq))
-            elif isinstance(seq, (EclIterator, EclBuffer)):
+            elif isinstance(seq, (PcrnIterator, PcrnBuffer)):
                 args = tuple(self._iter_values(seq))
         return max(args)
 
@@ -502,16 +502,16 @@ class Interpreter:
             seq = args[0]
             if isinstance(seq, (list, tuple)):
                 args = tuple(seq)
-            elif isinstance(seq, EclInstance):
+            elif isinstance(seq, PcrnInstance):
                 args = tuple(self._iter_values(seq))
-            elif isinstance(seq, (EclIterator, EclBuffer)):
+            elif isinstance(seq, (PcrnIterator, PcrnBuffer)):
                 args = tuple(self._iter_values(seq))
         return min(args)
 
     def _builtin_sum(self, seq):
         if isinstance(seq, dict):
             seq = list(seq.values())
-        elif isinstance(seq, EclInstance):
+        elif isinstance(seq, PcrnInstance):
             seq = self._iter_values(seq)
         total = 0
         for x in seq:
@@ -555,7 +555,7 @@ class Interpreter:
         n = int(size)
         if n <= 0:
             self.error("new_buffer size must be greater than 0", None, 'ValueError')
-        return EclBuffer(n)
+        return PcrnBuffer(n)
 
     def _str_bytes_address(self, s):
         """取 str 的 UTF-8 字节首地址（缓存缓冲区保活）。"""
@@ -596,9 +596,9 @@ class Interpreter:
         return raw.decode('utf-8', errors='replace')
 
     def _builtin_sizeof(self, obj):
-        if isinstance(obj, EclBuffer):
+        if isinstance(obj, PcrnBuffer):
             return obj.size
-        if isinstance(obj, EclStruct):
+        if isinstance(obj, PcrnStruct):
             return obj.info.size()
         try:
             return len(obj)
@@ -631,8 +631,8 @@ class Interpreter:
 
     def error(self, msg, node=None, exc_type='RuntimeError'):
         if node is not None and hasattr(node, 'line'):
-            raise EclException(exc_type, msg, line=node.line, col=node.col)
-        raise EclException(exc_type, msg)
+            raise PcrnException(exc_type, msg, line=node.line, col=node.col)
+        raise PcrnException(exc_type, msg)
 
     @staticmethod
     def _truthy(v):
@@ -651,11 +651,11 @@ class Interpreter:
     def exc_base_init(self, obj, msg=None):
         """`基类异常名.__init__(msg)`：Python 里 super().__init__(msg) 的写法。
 
-        ECL 没有 args 元组，就把文本记到隐藏属性 __exc_text__ 上；
+        pcrn 没有 args 元组，就把文本记到隐藏属性 __exc_text__ 上；
         类没有 __str__ 时用它当 str(实例) 的结果。
         """
         text = "" if msg is None else self._builtin_str(msg)
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             obj.attrs['__exc_text__'] = text
         elif hasattr(obj, 'message'):
             obj.message = text
@@ -747,23 +747,23 @@ class Interpreter:
         if name == 'code':
             return isinstance(value, CodeObject)
         if name == 'buffer':
-            return isinstance(value, EclBuffer)
+            return isinstance(value, PcrnBuffer)
         if name == 'wstr':
             return isinstance(value, WStr)
         if name == 'generator':
-            if isinstance(value, EclInstance):
+            if isinstance(value, PcrnInstance):
                 return value.cls.find_method('__generator__') is not None
             return False
-        if isinstance(value, EclStruct):
+        if isinstance(value, PcrnStruct):
             return value.type_name == name
         if name == 'function':
-            return isinstance(value, (EclFunction, EclOverload)) \
+            return isinstance(value, (PcrnFunction, PcrnOverload)) \
                 or callable(value)
-        if isinstance(value, EclInstance):
-            # isinstance 语义：沿 ECL 基类链 + 内建异常基类名
+        if isinstance(value, PcrnInstance):
+            # isinstance 语义：沿 pcrn 基类链 + 内建异常基类名
             cls = value.cls
             return cls.name == name or cls.has_base_named(name)
-        if isinstance(value, EclClass):
+        if isinstance(value, PcrnClass):
             return value.name == name or value.has_base_named(name)
         # 内建异常实例（ValueError(...) 之类）：都是 Exception 的子类
         et = getattr(value, 'exc_type', None)
@@ -864,7 +864,7 @@ class Interpreter:
                     f"{self._builtin_type(b)}",
                     None, 'TypeError')
             return result
-        except EclException:
+        except PcrnException:
             raise
         except ZeroDivisionError:
             self.error("division by zero", None, 'ZeroDivisionError')
@@ -902,7 +902,7 @@ class Interpreter:
         return self.native_binop(kind, a, b)
 
     def apply_unary(self, op, a):
-        if op in ('-', '~') and isinstance(a, EclInstance):
+        if op in ('-', '~') and isinstance(a, PcrnInstance):
             method = a.cls.find_method(
                 '__neg__' if op == '-' else '__invert__')
             if method:
@@ -913,11 +913,11 @@ class Interpreter:
         method_name = MAGIC_METHODS.get(op)
         if method_name is None:
             return _NO_MAGIC
-        if isinstance(left, (EclInstance, EclClass)):
+        if isinstance(left, (PcrnInstance, PcrnClass)):
             result = self.call_magic(left, method_name, [right])
             if result is not _NO_MAGIC:
                 return result
-        if isinstance(right, (EclInstance, EclClass)):
+        if isinstance(right, (PcrnInstance, PcrnClass)):
             reverse_name = REVERSE_METHODS.get(op)
             if reverse_name is not None:
                 result = self.call_magic(right, reverse_name, [left])
@@ -926,7 +926,7 @@ class Interpreter:
         return _NO_MAGIC
 
     def call_magic(self, obj, method_name, args):
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             method_stmt = obj.cls.find_method(method_name)
             if method_stmt is not None:
                 return self.call_method_ir(method_stmt, obj, args, {})
@@ -935,7 +935,7 @@ class Interpreter:
                 if callable(fn):
                     return fn(*args)
             return _NO_MAGIC
-        if isinstance(obj, EclClass):
+        if isinstance(obj, PcrnClass):
             method_stmt = obj.find_method(method_name)
             if method_stmt is not None:
                 if len(method_stmt) == 6:
@@ -944,7 +944,7 @@ class Interpreter:
                 else:
                     code, params, varargs, kwargs, ret = method_stmt
                     defaults = {}
-                fn = EclFunction(method_name, code, params, varargs,
+                fn = PcrnFunction(method_name, code, params, varargs,
                                  kwargs, ret, self, defaults)
                 return self.call_function_ir(fn, args, {})
         return _NO_MAGIC
@@ -964,9 +964,9 @@ class Interpreter:
         return NULL
 
     def address_of(self, obj):
-        if isinstance(obj, EclBuffer):
+        if isinstance(obj, PcrnBuffer):
             return obj.address()
-        if isinstance(obj, EclStruct):
+        if isinstance(obj, PcrnStruct):
             return obj.address()
         if isinstance(obj, str) and not isinstance(obj, WStr):
             # 与 AOT 一致：&str 得到 UTF-8 字节首地址（NUL 结尾）
@@ -976,7 +976,7 @@ class Interpreter:
 
     def get_attr(self, obj, name):
         # ---------- 生成器 / 迭代器 ----------
-        if isinstance(obj, EclIterator):
+        if isinstance(obj, PcrnIterator):
             if name == '__iter__':
                 return lambda: obj
             if name == '__next__':
@@ -1018,11 +1018,11 @@ class Interpreter:
             return self._base_proxy_attr(obj, name)
 
         # ---------- Struct ----------
-        if isinstance(obj, EclStruct):
+        if isinstance(obj, PcrnStruct):
             return obj.values.get(name, NULL)
 
-        # ---------- EclInstance ----------
-        if isinstance(obj, EclInstance):
+        # ---------- PcrnInstance ----------
+        if isinstance(obj, PcrnInstance):
             if name in obj.attrs:
                 return obj.attrs[name]
             method_stmt = obj.cls.find_method(name)
@@ -1035,8 +1035,8 @@ class Interpreter:
                 f"object '{obj.cls.name}' has no attribute '{name}'",
                 None, 'AttributeError')
 
-        # ---------- EclClass ----------
-        if isinstance(obj, EclClass):
+        # ---------- PcrnClass ----------
+        if isinstance(obj, PcrnClass):
             method_stmt = obj.find_method(name)
             if method_stmt is not None:
                 if len(method_stmt) == 6:
@@ -1045,7 +1045,7 @@ class Interpreter:
                 else:
                     code, params, varargs, kwargs, ret = method_stmt
                     defaults = {}
-                fn = EclFunction(name, code, params, varargs, kwargs,
+                fn = PcrnFunction(name, code, params, varargs, kwargs,
                                  ret, self, defaults)
                 return lambda *a, **kw: self.call_function_ir(fn, a, kw)
             if name.startswith('__') and name.endswith('__'):
@@ -1080,7 +1080,7 @@ class Interpreter:
             return lambda i: obj[int(i)]
         # 内建容器实现迭代协议：__iter__ 返回迭代器（dict 迭代键）
         if name == '__iter__' and isinstance(
-                obj, (list, dict, tuple, str, EclBuffer)):
+                obj, (list, dict, tuple, str, PcrnBuffer)):
             return lambda: self.get_iter(obj)
         if name in DIV_MAP:
             try:
@@ -1100,7 +1100,7 @@ class Interpreter:
     def get_attr_opt(self, obj, name):
         try:
             return self.get_attr(obj, name)
-        except EclException:
+        except PcrnException:
             return NULL
 
     def set_attr(self, obj, name, val):
@@ -1112,7 +1112,7 @@ class Interpreter:
         self._set_attr_raw(obj, name, val)
 
     def _set_attr_raw(self, obj, name, val):
-        if isinstance(obj, EclStruct):
+        if isinstance(obj, PcrnStruct):
             obj.values[name] = val
             obj._obj = None
             return
@@ -1128,7 +1128,7 @@ class Interpreter:
         if isinstance(obj, BaseProxy):
             obj.instance.attrs[name] = val
             return
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             obj.attrs[name] = val
             return
         try:
@@ -1158,7 +1158,7 @@ class Interpreter:
                     None, 'TypeError')
             return self._ensure_int_vm().call_int_func(func, list(args))
 
-        if isinstance(func, EclInstance):
+        if isinstance(func, PcrnInstance):
             method = func.cls.find_method('__call__')
             if method is not None:
                 return self.call_method_ir(method, func, args, kwargs)
@@ -1169,7 +1169,7 @@ class Interpreter:
 
         try:
             return func(*args, **kwargs)
-        except EclException:
+        except PcrnException:
             raise
         except SystemExit:
             raise
@@ -1187,7 +1187,7 @@ class Interpreter:
                 return
             seen.add(id(cls))
             for base in cls.bases:
-                if isinstance(base, EclClass):
+                if isinstance(base, PcrnClass):
                     if base.name not in scope:
                         scope[base.name] = Cell(BaseProxy(instance, base))
                     walk(base)
@@ -1198,7 +1198,7 @@ class Interpreter:
         scope = {}
         if self_instance is not None:
             scope['self'] = Cell(self_instance)
-            if isinstance(self_instance, EclInstance):
+            if isinstance(self_instance, PcrnInstance):
                 self._bind_bases(scope, self_instance)
 
         params = fn.params
@@ -1291,7 +1291,7 @@ class Interpreter:
             else:
                 code, params, varargs, kwargs_name, ret = method_stmt
                 defaults = {}
-            fn = EclFunction(
+            fn = PcrnFunction(
                 '__method__', code, params, varargs, kwargs_name,
                 ret, self, defaults,
                 closure=getattr(instance.cls, 'def_scope', None))
@@ -1354,7 +1354,7 @@ class Interpreter:
         """执行一段独立 IR 代码块，返回它的 return 值（无 return 时为 None）。
 
         最小公开入口：只做「给定 IR 代码块 + 空环境跑一次并拿返回值」，
-        不参与 ecl.py 的编译主流程。AOT 后端用它做编译期求值，
+        不参与 pcrn.py 的编译主流程。AOT 后端用它做编译期求值，
         例如类方法 __asm__ 的内联文本生成（见 asm.py eval_asm_method）。
 
         - scope 为空时看不到任何局部变量，只能访问内置函数与解释器全局；
@@ -1372,7 +1372,7 @@ class Interpreter:
         return None
 
     # ============================================================
-    # REPL 钩子 (ecl_repl.py 使用)
+    # REPL 钩子 (pcrn_repl.py 使用)
     # ============================================================
 
     def set_global(self, name, value):

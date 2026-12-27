@@ -1,7 +1,7 @@
 # ============================================================
 # test4：__asm__ 参数 / 返回值 ABI
-#   python ecl.py run     test/test4.ecl                       # 走 __exec__
-#   python ecl.py compile test/test4.ecl -o test/test4.exe     # AOT 走 __asm__
+#   python pcrn.py run     test/test4.pcrn                       # 走 __exec__
+#   python pcrn.py compile test/test4.pcrn -o test/test4.exe     # AOT 走 __asm__
 #   test/test4.exe
 # ABI：rcx = 结果 Value 指针，rdx = 参数 Value 数组（每项 16 字节），
 #      r8 = 参数个数；str 参数 tag=2、args[i]+8 是 UTF-8 指针。

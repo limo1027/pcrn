@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""txt2html.py — ECL 语法库（带标记 txt）→ 单文件 help.html
+"""txt2html.py — pcrn 语法库（带标记 txt）→ 单文件 help.html
 
 标记:
     :::chapter 一、 变量定义     章标题
@@ -126,8 +126,8 @@ def render(blocks, version='0.2.3'):
         if typ == 'banner':
             body.append(
                 '<header class="hero">'
-                f'<h1>ECL {version}</h1>'
-                '<p class="tagline">Easy Control Language · 简单，兼容，极致</p>'
+                f'<h1>pcrn {version}</h1>'
+                '<p class="tagline">Readable Native, Python and C · 简单，兼容，极致</p>'
                 '<p class="sub">完整语法库</p>'
                 '</header>'
             )
@@ -159,7 +159,7 @@ def render(blocks, version='0.2.3'):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ECL {version} 语法库</title>
+<title>pcrn {version} 语法库</title>
 <style>
 :root {{
   --bg:#fff; --fg:#1a1a1a; --muted:#6b7280; --border:#e5e7eb;
@@ -239,7 +239,7 @@ footer {{
   <input id="search" type="search" placeholder="搜索章节 / 小节 / 关键字…">
 </div>
 {''.join(body)}
-<footer>ECL {version} · 完整语法库 · 由 语法库.txt 自动生成</footer>
+<footer>pcrn {version} · 完整语法库 · 由 语法库.txt 自动生成</footer>
 </main>
 </div>
 <script>

@@ -1,5 +1,5 @@
 # ============================================================
-# ECL 完整特性测试 full_test.ecl
+# pcrn 完整特性测试 full_test.pcrn
 # 覆盖：变量/类型、运算、控制流、函数（含默认/可变/关键字参数、
 #       递归、闭包）、类/OOP/继承、match、with、using、解包、
 #       异常、字符串插值、list/dict/tuple、内置函数、struct
@@ -53,9 +53,9 @@ z <- ("big" if x > 5 else "small")
 check("ternary expression", z == "big")
 
 # ---------- 3. 字符串 ----------
-name <- "ECL"
-check("string concatenation", "Hi, " + name == "Hi, ECL")
-check("string interpolation", "Hello ${name}!" == "Hello ECL!")
+name <- "pcrn"
+check("string concatenation", "Hi, " + name == "Hi, pcrn")
+check("string interpolation", "Hello ${name}!" == "Hello pcrn!")
 check("str() conversion", str(123) == "123")
 check("len(str)", len("abc") == 3)
 
@@ -142,7 +142,7 @@ check("*args varargs", sum_all(1, 2, 3, 4) == 10)
 def info(**kw):
     return kw["name"]
 end
-check("**kwargs", info(name = "ecl") == "ecl")
+check("**kwargs", info(name = "pcrn") == "pcrn")
 
 # 递归
 def fib(n):

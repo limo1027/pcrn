@@ -1,6 +1,6 @@
-"""ECL dll_import 运行时：ctypes 加载 DLL、struct 布局与参数编组。
+"""pcrn dll_import 运行时：ctypes 加载 DLL、struct 布局与参数编组。
 
-struct 在 ECL 里用 dict 表示，例如 POINT -> {"x": 0, "y": 0}。
+struct 在 pcrn 里用 dict 表示，例如 POINT -> {"x": 0, "y": 0}。
 """
 
 import ctypes
@@ -82,7 +82,7 @@ class StructRegistry:
                     raise ValueError(
                         f"struct '{name}' field '{field_name}' has unsupported "
                         f"type '{type_name}'")
-            cls = type(f"ECLStruct_{name}", (ctypes.Structure,),
+            cls = type(f"PcrnStruct_{name}", (ctypes.Structure,),
                        {'_fields_': ctypes_fields})
             info = StructInfo(name, list(self.raw[name]), cls, self)
             self.infos[name] = info
@@ -166,7 +166,7 @@ def struct_from_native(registry, info, obj):
 
 class NativeLibrary:
     def __init__(self, path):
-        from errors import EclException
+        from errors import PcrnException
         self.path = path
         load_path = path
         if not os.path.isabs(load_path) and os.path.exists(load_path):
@@ -174,7 +174,7 @@ class NativeLibrary:
         try:
             self.lib = ctypes.WinDLL(load_path)
         except OSError as e:
-            raise EclException(
+            raise PcrnException(
                 'DllNotFoundError', f"failed to load DLL '{path}': {e}")
         self.cache = {}
 
@@ -196,8 +196,8 @@ class NativeFunction:
         self.name, self.params, self.return_type = decl
         raw = library.get(self.name)
         if raw is None:
-            from errors import EclException
-            raise EclException(
+            from errors import PcrnException
+            raise PcrnException(
                 'AttributeError', f"DLL function '{self.name}' not found")
         self.raw = raw
         # 返回类型必须按真实 C 类型设置，否则浮点返回值会从错误寄存器读取。
@@ -294,12 +294,12 @@ class NativeFunction:
         return value
 
     def __call__(self, *args, **kwargs):
-        from errors import EclException
+        from errors import PcrnException
         if kwargs:
-            raise EclException('TypeError',
+            raise PcrnException('TypeError',
                                f"DLL function '{self.name}' does not support keyword arguments")
         if len(args) != len(self.params):
-            raise EclException(
+            raise PcrnException(
                 'TypeError',
                 f"DLL function '{self.name}' expects {len(self.params)} arguments, "
                 f"got {len(args)}")
@@ -327,10 +327,10 @@ class NativeFunction:
                     prepared.append(cval)
         try:
             ret = self.raw(*prepared)
-        except EclException:
+        except PcrnException:
             raise
         except (OSError, ctypes.ArgumentError) as e:
-            raise EclException('OSError', f"DLL call failed: {e}")
+            raise PcrnException('OSError', f"DLL call failed: {e}")
         for original, info, native in sync:
             original.clear()
             original.update(

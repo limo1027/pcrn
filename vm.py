@@ -1,7 +1,7 @@
-from errors import EclException, LexerError, ReturnSignal, YieldSignal
-from class_and_vars import (NULL, UNKNOWN, Cell, EclInstance, Program,
-                            EclFunction, EclClass, EclOverload, BaseProxy,
-                            ScopeView, I64, EclStruct,
+from errors import PcrnException, LexerError, ReturnSignal, YieldSignal
+from class_and_vars import (NULL, UNKNOWN, Cell, PcrnInstance, Program,
+                            PcrnFunction, PcrnClass, PcrnOverload, BaseProxy,
+                            ScopeView, I64, PcrnStruct,
                             clone_value, destroy_value)
 
 
@@ -160,7 +160,7 @@ class VM:
                 raise
             except YieldSignal:
                 raise
-            except EclException as e:
+            except PcrnException as e:
                 # 运行时错误补行列号（构造异常时可能还不知道位置）
                 e.set_position(self.cur_line, self.cur_col)
                 if self._unwind_with_for_exception(e):
@@ -495,7 +495,7 @@ class VM:
             _, dest, src, end_label = op
             try:
                 self.temps[dest] = self.interpreter.iter_next(self.temps[src])
-            except EclException as e:
+            except PcrnException as e:
                 if e.exc_type == 'StopIteration':
                     self._jump(end_label)
                     return
@@ -633,16 +633,16 @@ class VM:
             _, name, sub_code, params, varargs, kwargs_name, ret_type, \
                 defaults = op
             defaults = self._resolve_defaults(defaults)
-            fn = EclFunction(name, sub_code, params, varargs, kwargs_name,
+            fn = PcrnFunction(name, sub_code, params, varargs, kwargs_name,
                              ret_type, self.interpreter, defaults,
                              closure=[self.scope] + self.parent_scope)
             old = self.scope.get(name)
-            if old is not None and isinstance(old.value, EclFunction):
-                ov = EclOverload(name, self.interpreter)
+            if old is not None and isinstance(old.value, PcrnFunction):
+                ov = PcrnOverload(name, self.interpreter)
                 ov.add(old.value)
                 ov.add(fn)
                 self.scope[name] = Cell(ov)
-            elif old is not None and isinstance(old.value, EclOverload):
+            elif old is not None and isinstance(old.value, PcrnOverload):
                 old.value.add(fn)
             else:
                 self.scope[name] = Cell(fn)
@@ -652,13 +652,13 @@ class VM:
             exc_bases = []
             for b in bases:
                 bv = self.get_var(b)
-                if isinstance(bv, EclClass):
+                if isinstance(bv, PcrnClass):
                     base_classes.append(bv)
                 elif getattr(bv, 'exc_type', None):
-                    # 内建异常类型（Exception / ValueError ...）不是 EclClass，
+                    # 内建异常类型（Exception / ValueError ...）不是 PcrnClass，
                     # 但 except 时要能按名字匹配，这里记下名字。
                     exc_bases.append(b)
-            cls = EclClass(name, base_classes, self._resolve_methods(methods),
+            cls = PcrnClass(name, base_classes, self._resolve_methods(methods),
                            self.interpreter, exc_bases)
             cls.def_scope = [self.scope] + self.parent_scope
             self.scope[name] = Cell(cls)
@@ -671,7 +671,7 @@ class VM:
         elif kind == 'using_enter':
             _, dest, src = op
             val = self.temps[src]
-            if not isinstance(val, (EclInstance, EclClass, BaseProxy)):
+            if not isinstance(val, (PcrnInstance, PcrnClass, BaseProxy)):
                 self.interpreter.error(
                     f"using object must be an instance or class, got "
                     f"{self.interpreter._builtin_type(val)}",
@@ -706,9 +706,9 @@ class VM:
         elif kind == 'raise':
             _, src = op
             exc = self.temps[src]
-            if isinstance(exc, EclException):
+            if isinstance(exc, PcrnException):
                 raise exc
-            if isinstance(exc, EclInstance):
+            if isinstance(exc, PcrnInstance):
                 # 自定义异常类实例：类型名 = 类名，实例本身留给 except X as e
                 cls = exc.cls
                 msg = ''
@@ -716,13 +716,13 @@ class VM:
                     msg = self.interpreter._builtin_str(exc)
                 except Exception:
                     msg = cls.name
-                raise EclException(cls.name, msg, value=exc, cls=cls)
-            if isinstance(exc, EclClass):
+                raise PcrnException(cls.name, msg, value=exc, cls=cls)
+            if isinstance(exc, PcrnClass):
                 # raise MyErr（抛类本身）：只带类型名
-                raise EclException(exc.name, '', cls=exc)
+                raise PcrnException(exc.name, '', cls=exc)
             if hasattr(exc, 'exc_type'):
                 msg = getattr(exc, 'message', str(exc))
-                raise EclException(exc.exc_type, msg)
+                raise PcrnException(exc.exc_type, msg)
             if isinstance(exc, str):
                 # 与 AOT 的 set_current_exception 一致：
                 # "Type: message" 拆成异常类型 + 消息；没有冒号时整个字符串是类型名。
@@ -730,9 +730,9 @@ class VM:
                     exc_type, msg = exc.split(':', 1)
                     if msg.startswith(' '):
                         msg = msg[1:]
-                    raise EclException(exc_type, msg)
-                raise EclException(exc, '')
-            raise EclException('Exception', str(exc))
+                    raise PcrnException(exc_type, msg)
+                raise PcrnException(exc, '')
+            raise PcrnException('Exception', str(exc))
         elif kind == 'reraise':
             if self.current_exc is not None:
                 raise self.current_exc
@@ -780,7 +780,7 @@ class VM:
         elif kind == 'halt':
             self.pc = len(self.code)
         else:
-            raise EclException('RuntimeError', f"unknown instruction: {kind}")
+            raise PcrnException('RuntimeError', f"unknown instruction: {kind}")
 
     def _unpack_assign(self, value, targets):
         if not isinstance(value, (list, tuple)):
@@ -842,11 +842,11 @@ class VM:
     def _free_attr(self, obj, name):
         if obj is NULL or obj is None:
             return
-        if isinstance(obj, EclInstance):
+        if isinstance(obj, PcrnInstance):
             if name in obj.attrs:
                 destroy_value(obj.attrs[name])
                 obj.attrs[name] = NULL
-        elif isinstance(obj, EclStruct):
+        elif isinstance(obj, PcrnStruct):
             if name in obj.values:
                 destroy_value(obj.values[name])
                 obj.values[name] = NULL
@@ -865,18 +865,18 @@ class VM:
     def _register_int_func(self, op):
         """('func_int', name, body, params, ret_type) -> 注册为可调用函数"""
         _, name, sub_code, params, ret_type = op
-        fn = EclFunction(name, sub_code, params, None, None, ret_type,
+        fn = PcrnFunction(name, sub_code, params, None, None, ret_type,
                          self.interpreter, {},
                          closure=[self.scope] + self.parent_scope)
         fn.is_int_func = True
         # 重载处理与 'func' 指令保持一致
         old = self.scope.get(name)
-        if old is not None and isinstance(old.value, EclFunction):
-            ov = EclOverload(name, self.interpreter)
+        if old is not None and isinstance(old.value, PcrnFunction):
+            ov = PcrnOverload(name, self.interpreter)
             ov.add(old.value)
             ov.add(fn)
             self.scope[name] = Cell(ov)
-        elif old is not None and isinstance(old.value, EclOverload):
+        elif old is not None and isinstance(old.value, PcrnOverload):
             old.value.add(fn)
         else:
             self.scope[name] = Cell(fn)

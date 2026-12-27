@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""test.py —— ECL 完整回归测试。
+"""test.py —— pcrn 完整回归测试。
 
 用法：python test/test.py
 
 覆盖：
-  1. test1.ecl ~ test20.ecl：AOT 编译成 exe 与解释器输出逐字节一致，
+  1. test1.pcrn ~ test20.pcrn：AOT 编译成 exe 与解释器输出逐字节一致，
      预期编译失败用例报错匹配，且不出现 uasm.py 回退；
   2. 未捕获运行时错误的行列号，以及 --release 行为；
   3. 生成器 / 迭代协议负例；
@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import sys
 
-ECL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ecl.py")
+pcrn = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pcrn.py")
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "temp")
 DLL_DIR = os.path.join(OUT_DIR, "test_dll")
@@ -114,7 +114,7 @@ HOST_SOURCE = '''dll_import "{dll}":
 end
 
 print(add(2, 3))
-print(greet("ECL"))
+print(greet("pcrn"))
 print(with_const(1))
 '''
 
@@ -124,9 +124,9 @@ print(with_const(1))
 # ============================================================
 
 def run_core_tests(python, failures):
-    """test1.ecl ~ test20.ecl：编译、运行、解释器逐字节比对。"""
+    """test1.pcrn ~ test20.pcrn：编译、运行、解释器逐字节比对。"""
     for i in range(1, TOTAL + 1):
-        src = os.path.join(HERE, f"test{i}.ecl")
+        src = os.path.join(HERE, f"test{i}.pcrn")
         aot_bin = os.path.join(OUT_DIR, f"aot_{i}.bin")
         run_bin = os.path.join(OUT_DIR, f"run_{i}.bin")
         exe = os.path.join(OUT_DIR, f"test{i}.exe")
@@ -138,7 +138,7 @@ def run_core_tests(python, failures):
 
         # 1. 编译（exe 产到 temp，源文件旁边不留产物）
         r = subprocess.run(
-            [python, ECL, "compile", src, "--remove-output",
+            [python, pcrn, "compile", src, "--remove-output",
              "--output", exe, "--verbose"],
             capture_output=True, text=True, cwd=HERE)
         if "falling back" in r.stderr:
@@ -176,7 +176,7 @@ def run_core_tests(python, failures):
         # 3. 解释器跑同一份源码
         with open(run_bin, "wb") as f:
             r = subprocess.run(
-                [python, ECL, "run", src, "--no-cache"],
+                [python, pcrn, "run", src, "--no-cache"],
                 stdout=f, cwd=HERE)
         if r.returncode != 0:
             print(f"[FAIL] interpret test{i}: exit={r.returncode}")
@@ -213,13 +213,13 @@ def run_core_tests(python, failures):
 def check_crash_positions(python, failures):
     """跑几个「必定崩溃」的小程序，确认两端的报错都带行列号。"""
     for idx, (name, src, want) in enumerate(CRASH_CASES, 1):
-        path = os.path.join(OUT_DIR, f"crash{idx}.ecl")
+        path = os.path.join(OUT_DIR, f"crash{idx}.pcrn")
         exe = os.path.join(OUT_DIR, f"crash{idx}.exe")
         with open(path, "w", encoding="utf-8") as f:
             f.write(src)
 
         r = subprocess.run(
-            [python, ECL, "compile", path, "--remove-output", "--output", exe],
+            [python, pcrn, "compile", path, "--remove-output", "--output", exe],
             capture_output=True, text=True, cwd=HERE)
         if r.returncode != 0:
             print(f"[FAIL] crash position {name}: compile failed "
@@ -229,7 +229,7 @@ def check_crash_positions(python, failures):
         r = subprocess.run([exe], capture_output=True, text=True)
         aot_out = (r.stdout or "") + (r.stderr or "")
 
-        r = subprocess.run([python, ECL, "run", path, "--no-cache"],
+        r = subprocess.run([python, pcrn, "run", path, "--no-cache"],
                            capture_output=True, text=True, cwd=HERE)
         run_out = (r.stdout or "") + (r.stderr or "")
 
@@ -249,12 +249,12 @@ def check_crash_positions(python, failures):
 def check_release_mode(python, failures):
     """--release（仅 AOT）：崩溃报错不带行列号；正常程序输出与 debug 一致。"""
     name, src, _ = CRASH_CASES[0]
-    path = os.path.join(OUT_DIR, "crash_release.ecl")
+    path = os.path.join(OUT_DIR, "crash_release.pcrn")
     exe = os.path.join(OUT_DIR, "crash_release.exe")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     r = subprocess.run(
-        [python, ECL, "compile", path, "--release", "--remove-output",
+        [python, pcrn, "compile", path, "--release", "--remove-output",
          "--output", exe], capture_output=True, text=True, cwd=HERE)
     if r.returncode != 0:
         print(f"[FAIL] release crash case failed to compile: "
@@ -279,10 +279,10 @@ def check_release_mode(python, failures):
         print("[FAIL] release: missing debug output for test2, skipping comparison")
         failures.append("release test2")
         return
-    src = os.path.join(HERE, "test2.ecl")
+    src = os.path.join(HERE, "test2.pcrn")
     exe = os.path.join(OUT_DIR, "test2_release.exe")
     r = subprocess.run(
-        [python, ECL, "compile", src, "--release", "--remove-output",
+        [python, pcrn, "compile", src, "--release", "--remove-output",
          "--output", exe], capture_output=True, text=True, cwd=HERE)
     if r.returncode != 0:
         print(f"[FAIL] release compile of test2 failed: "
@@ -310,11 +310,11 @@ def check_release_mode(python, failures):
 
 def check_generator_negative_cases(python, failures):
     for idx, (name, code, want) in enumerate(GENERATOR_NEGATIVE_CASES, 1):
-        path = os.path.join(OUT_DIR, f"gen_neg_{idx}.ecl")
+        path = os.path.join(OUT_DIR, f"gen_neg_{idx}.pcrn")
         with open(path, "w", encoding="utf-8") as f:
             f.write(code)
         r = subprocess.run(
-            [python, ECL, "run", path, "--no-cache"],
+            [python, pcrn, "run", path, "--no-cache"],
             capture_output=True, text=True, cwd=HERE)
         out = (r.stdout or "") + (r.stderr or "")
         if r.returncode == 0:
@@ -334,7 +334,7 @@ def check_generator_negative_cases(python, failures):
 
 def run_checked(python, args, failures, name):
     r = subprocess.run(
-        [python, ECL, *args], capture_output=True, text=True, cwd=HERE)
+        [python, pcrn, *args], capture_output=True, text=True, cwd=HERE)
     out = (r.stdout or "") + (r.stderr or "")
     if r.returncode != 0 or "falling back" in out:
         print(f"[FAIL] {name}: rc={r.returncode}")
@@ -347,7 +347,7 @@ def run_checked(python, args, failures, name):
 def check_dll_compile(python, failures):
     shutil.rmtree(DLL_DIR, ignore_errors=True)
     os.makedirs(DLL_DIR, exist_ok=True)
-    src = os.path.join(DLL_DIR, "lib.ecl")
+    src = os.path.join(DLL_DIR, "lib.pcrn")
     with open(src, "w", encoding="utf-8") as f:
         f.write(LIB_SOURCE)
     base = os.path.join(DLL_DIR, "lib")
@@ -364,7 +364,7 @@ def check_dll_compile(python, failures):
         failures.append("test_dll output")
         return None
     leftovers = [suffix for suffix in
-                 (".asm", ".obj", ".def", ".lib", ".exp", ".aot.eclc")
+                 (".asm", ".obj", ".def", ".lib", ".exp", ".aot.pcrnc")
                  if os.path.exists(base + suffix)]
     if leftovers:
         print(f"[FAIL] test_dll: intermediate files not removed: {leftovers}")
@@ -411,7 +411,7 @@ def check_dll_exports(dll, failures):
     try:
         lib.greet.restype = ctypes.c_wchar_p
         lib.greet.argtypes = [ctypes.c_wchar_p]
-        assert lib.greet("ECL") == "Hello, ECL"
+        assert lib.greet("pcrn") == "Hello, pcrn"
 
         lib.truthy.restype = ctypes.c_int32
         lib.truthy.argtypes = [ctypes.c_int64]
@@ -450,13 +450,13 @@ def check_dll_exports(dll, failures):
 
 
 def check_dll_import(python, dll, failures):
-    src = os.path.join(DLL_DIR, "host.ecl")
+    src = os.path.join(DLL_DIR, "host.pcrn")
     with open(src, "w", encoding="utf-8") as f:
         f.write(HOST_SOURCE.format(dll=dll.replace("\\", "/")))
-    expected = "5\nHello, ECL\n1001\n"
+    expected = "5\nHello, pcrn\n1001\n"
 
     r = subprocess.run(
-        [python, ECL, "run", src, "--no-cache"],
+        [python, pcrn, "run", src, "--no-cache"],
         capture_output=True, text=True, cwd=HERE)
     out = ((r.stdout or "") + (r.stderr or "")).replace("\r\n", "\n")
     if r.returncode != 0 or out != expected:

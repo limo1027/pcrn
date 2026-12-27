@@ -47,14 +47,14 @@ runtime_longjmp PROC
     ret
 runtime_longjmp ENDP
 
-; uint64_t ecl_invoke(void* fn, uint64_t* slots, uint64_t types, int64_t nargs)
+; uint64_t pcrn_invoke(void* fn, uint64_t* slots, uint64_t types, int64_t nargs)
 ; 按 Windows x64 ABI 动态调用：前 4 个参数按位置进 rcx/rdx/r8/r9 或 xmm0-3，
 ; 其余参数放到栈上。types 每 2 位表示一个寄存器参数类型：
 ;   0 = 整数/指针, 1 = float, 2 = double
-; 返回值 rax；xmm0 写入 runtime.c 的 ecl_xmm0_result。
-EXTERN ecl_xmm0_result:QWORD
+; 返回值 rax；xmm0 写入 runtime.c 的 pcrn_xmm0_result。
+EXTERN pcrn_xmm0_result:QWORD
 
-ecl_invoke PROC
+pcrn_invoke PROC
     push rbp
     mov rbp, rsp
     push rdi
@@ -162,12 +162,12 @@ arg3_double:
 do_call:
     mov rax, r10
     call rax
-    movsd qword ptr [ecl_xmm0_result], xmm0
+    movsd qword ptr [pcrn_xmm0_result], xmm0
     lea rsp, [rbp - 16]
     pop rsi
     pop rdi
     pop rbp
     ret
-ecl_invoke ENDP
+pcrn_invoke ENDP
 
 END

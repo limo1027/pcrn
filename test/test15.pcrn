@@ -1,9 +1,9 @@
 # ============================================================
 # test15：`is` / `is not` —— isinstance 语义的类型判断
-#   python ecl.py run     test/test15.ecl
-#   python ecl.py compile test/test15.ecl -o test/test15.exe && test/test15.exe
+#   python pcrn.py run     test/test15.pcrn
+#   python pcrn.py compile test/test15.pcrn -o test/test15.exe && test/test15.exe
 # 覆盖：内置类型名（int / str / float / double / bool / none / null /
-#       list / dict / tuple）、`is not`、ECL 类继承链、内建异常实例
+#       list / dict / tuple）、`is not`、pcrn 类继承链、内建异常实例
 #       （ValueError(...) is Exception）、“普通类实例 is Exception 必须为
 #       false”（is 没有 except 的免费通道）、struct 类型名、循环条件。
 # 期望：通过: 50 失败: 0
@@ -44,7 +44,7 @@ check("[] result is list", arr is list)
 check("arithmetic result is still int", (num + 1) is int)
 check("string concatenation result is str", (text + "!") is str)
 
-# ---------- 3. ECL 类继承链（isinstance 语义） ----------
+# ---------- 3. pcrn 类继承链（isinstance 语义） ----------
 class Animal:
     def __init__(name):
         self.name <- name

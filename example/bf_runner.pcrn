@@ -1,5 +1,5 @@
 # ============================================================
-# lib/bf.ecl —— Brainfuck 解释器模块
+# lib/bf.pcrn —— Brainfuck 解释器模块
 # ============================================================
 class bf_core:
     def __init__(str source, str input_data = "") -> none:

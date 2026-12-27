@@ -1,7 +1,7 @@
 {
     "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-    "name": "ECL",
-    "scopeName": "source.ecl",
+    "name": "pcrn",
+    "scopeName": "source.pcrn",
     "patterns": [
         { "include": "#block-comments" },
         { "include": "#doc-comments" },
@@ -23,19 +23,19 @@
         { "include": "#variables" }
     ],
     "repository": {
-        "line-comments": { "name": "comment.line.number-sign.ecl", "match": "#.*$" },
-        "doc-comments": { "name": "comment.line.triple-slash.ecl", "match": "///.*$" },
-        "block-comments": { "name": "comment.block.ecl", "begin": "/\\*", "end": "\\*/" },
-        "external-lang": { "name": "keyword.other.special.ecl", "match": "@@[A-Za-z_]\\w*" },
+        "line-comments": { "name": "comment.line.number-sign.pcrn", "match": "#.*$" },
+        "doc-comments": { "name": "comment.line.triple-slash.pcrn", "match": "///.*$" },
+        "block-comments": { "name": "comment.block.pcrn", "begin": "/\\*", "end": "\\*/" },
+        "external-lang": { "name": "keyword.other.special.pcrn", "match": "@@[A-Za-z_]\\w*" },
         "code-literals": {
-            "name": "string.code.ecl",
+            "name": "string.code.pcrn",
             "begin": "`", "end": "`",
             "patterns": [{ "include": "#interpolation" }]
         },
         "strings": {
             "patterns": [
                 {
-                    "name": "string.quoted.triple.ecl",
+                    "name": "string.quoted.triple.pcrn",
                     "begin": "\"\"\"", "end": "\"\"\"",
                     "patterns": [
                         { "include": "#string-escapes" },
@@ -43,97 +43,97 @@
                     ]
                 },
                 {
-                    "name": "string.quoted.double.ecl",
+                    "name": "string.quoted.double.pcrn",
                     "begin": "\"", "end": "\"",
                     "patterns": [
                         { "include": "#string-escapes" },
                         { "include": "#interpolation" }
                     ]
                 },
-                { "name": "string.quoted.single.ecl", "begin": "'", "end": "'" }
+                { "name": "string.quoted.single.pcrn", "begin": "'", "end": "'" }
             ]
         },
         "string-escapes": {
             "patterns": [
-                { "name": "constant.character.escape.dollar.ecl", "match": "\\$\\$" },
-                { "name": "constant.character.escape.ecl", "match": "\\\\[nrt\\\\\"']" }
+                { "name": "constant.character.escape.dollar.pcrn", "match": "\\$\\$" },
+                { "name": "constant.character.escape.pcrn", "match": "\\\\[nrt\\\\\"']" }
             ]
         },
         "interpolation": {
             "patterns": [
-                { "name": "variable.other.ecl", "match": "(?<!\\$)\\$[A-Za-z_]\\w*" },
+                { "name": "variable.other.pcrn", "match": "(?<!\\$)\\$[A-Za-z_]\\w*" },
                 {
-                    "name": "variable.other.ecl",
+                    "name": "variable.other.pcrn",
                     "begin": "(?<!\\$)\\$\\{", "end": "\\}",
-                    "patterns": [{ "include": "source.ecl" }]
+                    "patterns": [{ "include": "source.pcrn" }]
                 }
             ]
         },
         "def-name": {
             "match": "\\b(def)\\s+([A-Za-z_]\\w*)",
             "captures": {
-                "1": { "name": "keyword.declaration.ecl" },
-                "2": { "name": "entity.name.function.ecl" }
+                "1": { "name": "keyword.declaration.pcrn" },
+                "2": { "name": "entity.name.function.pcrn" }
             }
         },
         "class-name": {
             "match": "\\b(class)\\s+([A-Za-z_]\\w*)",
             "captures": {
-                "1": { "name": "keyword.declaration.ecl" },
-                "2": { "name": "support.class.ecl" }
+                "1": { "name": "keyword.declaration.pcrn" },
+                "2": { "name": "support.class.pcrn" }
             }
         },
         "typed-decl": {
-            "name": "support.type.ecl",
+            "name": "support.type.pcrn",
             "match": "\\b[A-Za-z_]\\w*(?=\\s+[A-Za-z_]\\w*\\s*<-(?!>))"
         },
         "types": {
-            "name": "support.type.ecl",
+            "name": "support.type.pcrn",
             "match": "\\b(int|i64|i32|float|double|bool|list|dict|tuple|code|str|cstr|ptr|wstr|bi|buffer|generator|none|null|unknown|any|public|private|const)\\b"
         },
         "keywords": {
             "patterns": [
                 {
-                    "name": "keyword.control.ecl",
+                    "name": "keyword.control.pcrn",
                     "match": "\\b(and|or|not|is|if|elif|else|while|for|in|match|case|try|except|finally|as|with|using|return|break|continue|goto|raise|end|yield)\\b"
                 },
                 {
-                    "name": "keyword.declaration.ecl",
+                    "name": "keyword.declaration.pcrn",
                     "match": "\\b(def|class|struct|import|from|define|ref|global|last|self|dll_import)\\b"
                 },
-                { "name": "constant.language.ecl", "match": "\\b(True|False|true|false)\\b" }
+                { "name": "constant.language.pcrn", "match": "\\b(True|False|true|false)\\b" }
             ]
         },
         "builtin-funcs": {
-            "name": "support.function.builtin.ecl",
+            "name": "support.function.builtin.pcrn",
             "match": "\\b(print|write|input|eprint|bi|type|code|len|range|slice|abs|max|min|sum|pow|sqrt|floor|ceil|round|random|free|clone|id|hash|exit|new_buffer|sizeof|str_from_ptr|Exception|ValueError|TypeError|IndexError|KeyError|ZeroDivisionError|RuntimeError|NameError|AttributeError|ConstChangingError|SyntaxError|DllNotFoundError|OSError|StopIteration)\\b"
         },
         "numbers": {
             "patterns": [
-                { "name": "constant.numeric.hex.ecl", "match": "\\b0\\\\x[0-9a-fA-F_]+\\b" },
-                { "name": "constant.numeric.binary.ecl", "match": "\\b0\\\\b[01_]+\\b" },
-                { "name": "constant.numeric.octal.ecl", "match": "\\b0\\\\o[0-7_]+\\b" },
-                { "name": "constant.numeric.float.double.ecl", "match": "\\b\\d[\\d_]*(\\.[\\d_]*)?(\\\\e[+-]?\\d+)?\\\\d\\b" },
-                { "name": "constant.numeric.float.ecl", "match": "\\b\\d[\\d_]*(\\.[\\d_]*)?(\\\\e[+-]?\\d+)?\\b" }
+                { "name": "constant.numeric.hex.pcrn", "match": "\\b0\\\\x[0-9a-fA-F_]+\\b" },
+                { "name": "constant.numeric.binary.pcrn", "match": "\\b0\\\\b[01_]+\\b" },
+                { "name": "constant.numeric.octal.pcrn", "match": "\\b0\\\\o[0-7_]+\\b" },
+                { "name": "constant.numeric.float.double.pcrn", "match": "\\b\\d[\\d_]*(\\.[\\d_]*)?(\\\\e[+-]?\\d+)?\\\\d\\b" },
+                { "name": "constant.numeric.float.pcrn", "match": "\\b\\d[\\d_]*(\\.[\\d_]*)?(\\\\e[+-]?\\d+)?\\b" }
             ]
         },
         "operators": {
-            "name": "keyword.operator.ecl",
+            "name": "keyword.operator.pcrn",
             "match": "<->|<-|\\.\\.=|\\.\\.|\\*\\*|//|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&&|\\|\\||[+\\-*/%<>=!&|^~]"
         },
         "functions": {
-            "name": "support.function.ecl",
+            "name": "support.function.pcrn",
             "match": "\\b([a-z_]\\w*)(?=\\s*\\()"
         },
-        "class-ref": { "name": "support.class.ecl", "match": "\\b[A-Z]\\w*\\b" },
+        "class-ref": { "name": "support.class.pcrn", "match": "\\b[A-Z]\\w*\\b" },
         "labels": {
-            "name": "entity.name.tag.ecl",
+            "name": "entity.name.tag.pcrn",
             "match": "^\\s*(label\\s+)?([A-Za-z_]\\w*)\\s*:\\s*(#.*)?$",
             "captures": {
-                "1": { "name": "keyword.control.ecl" },
-                "2": { "name": "entity.name.tag.ecl" }
+                "1": { "name": "keyword.control.pcrn" },
+                "2": { "name": "entity.name.tag.pcrn" }
             }
         },
-        "variables": { "name": "variable.other.ecl", "match": "\\b[A-Za-z_]\\w*\\b" }
+        "variables": { "name": "variable.other.pcrn", "match": "\\b[A-Za-z_]\\w*\\b" }
     }
 }

@@ -1,7 +1,7 @@
 # ============================================================
 # test20：生成器（yield）+ 迭代协议（__iter__/__next__）+ StopIteration
-#   python ecl.py run test/test20.ecl
-#   python ecl.py compile test/test20.ecl -o test/temp/test20.exe && test/temp/test20.exe
+#   python pcrn.py run test/test20.pcrn
+#   python pcrn.py compile test/test20.pcrn -o test/temp/test20.exe && test/temp/test20.exe
 #
 # 生成器由编译器降级成「内部类 + __state 字段 + __next__ 状态分支」，
 # 解释器和 AOT 走同一份下降低级后的 IR，输出必须逐字节一致。

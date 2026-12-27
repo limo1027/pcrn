@@ -1,5 +1,5 @@
-#ifndef ECL_STDINT_H
-#define ECL_STDINT_H
+#ifndef PCRN_STDINT_H
+#define PCRN_STDINT_H
 
 /* runtime.c 只需要固定宽度整数，避免 clang-cl 依赖 MSVC 头文件。 */
 typedef signed char int8_t;

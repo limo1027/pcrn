@@ -1,4 +1,4 @@
-"""ECL 静态检查器。
+"""pcrn 静态检查器。
 
 职责：
   - 作用域 / 类型 / 常量 / ref / goto 检查
@@ -188,7 +188,7 @@ class Checker:
                     self._check_export(stmt)
             elif isinstance(stmt, ClassDefStmt):
                 self._register_class_info(stmt, stmt.name, stmt.bases)
-        # 4) dll_import 函数（要在 ECL 函数之后，便于检测名字冲突）
+        # 4) dll_import 函数（要在 pcrn 函数之后，便于检测名字冲突）
         for stmt in program.body:
             if isinstance(stmt, DllImportStmt):
                 self._register_dll_import(stmt)
@@ -245,7 +245,7 @@ class Checker:
                     line=f.line, col=f.col)
             if f.name in self.function_signatures:
                 raise CheckError(
-                    f"dll_import function '{f.name}' has the same name as an ECL function",
+                    f"dll_import function '{f.name}' has the same name as an pcrn function",
                     line=f.line, col=f.col)
             if f.name in BUILTIN_NAMES:
                 raise CheckError(
@@ -304,7 +304,7 @@ class Checker:
             search_paths.append(pathlib.Path(self.source_path))
         module_path = None
         for base in search_paths:
-            candidate = base / (stmt.module + '.ecl')
+            candidate = base / (stmt.module + '.pcrn')
             if candidate.exists():
                 module_path = candidate
                 break
@@ -600,7 +600,7 @@ class Checker:
         # ref 已移除：语言层不再提供别名，改用深拷贝 / buffer
         if stmt.is_ref:
             raise CheckError(
-                "ref has been removed (ECL 0.1.0 new memory model); assign directly or use buffer",
+                "ref has been removed (pcrn 0.1.0 new memory model); assign directly or use buffer",
                 line=stmt.line, col=stmt.col)
 
         # x <- null / x <- unknown 是错误
