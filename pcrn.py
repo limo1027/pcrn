@@ -22,7 +22,6 @@ pcrn (Readable Native, Python and C) 解释器 / AOT 编译器 / 缓存工具
 """
 
 import argparse
-import os
 import pathlib
 import subprocess
 import sys
@@ -55,7 +54,6 @@ def runtime_path(relative: str) -> pathlib.Path:
 
 
 ROOT_DIR = runtime_path(".")
-LOCAL_COMPILER = runtime_path("clang-cl.exe")
 
 
 # ============================================================
@@ -435,47 +433,54 @@ def run_repl(args):
 # AOT 编译
 # ============================================================
 
-def find_compiler():
-    """项目目录自带的 clang-cl.exe。"""
-    if LOCAL_COMPILER.exists():
-        return LOCAL_COMPILER
-    return None
-
-
-def tool_env():
-    """构造子进程环境，剔除 MSVC 的 INCLUDE/LIB/LIBPATH。"""
-    env = dict(os.environ)
-    for name in ('INCLUDE', 'LIB', 'LIBPATH'):
-        env.pop(name, None)
-    return env
-
-
 class ToolError(Exception):
     """内置汇编器/链接器执行失败。"""
 
 
-def assemble_to_obj(asm_file, obj_file, verbose=False):
-    """用 uasm.py 把 .asm 汇编成 COFF .obj。"""
+def assemble_to_obj(asm_file, obj_file, format='coff', verbose=False):
+    """用 uasm.py 把 .asm 汇编成 COFF .obj 或 ELF .o。"""
     try:
         text = pathlib.Path(asm_file).read_text(encoding='utf-8')
         result = uasm.assemble(text)
-        data = uasm.build_obj(result)
+        data = uasm.build_obj(result, format)
         pathlib.Path(obj_file).write_bytes(data)
     except Exception as err:
         raise ToolError(
             f"uasm.py failed for {asm_file}: "
             f"{type(err).__name__}: {err}") from err
     if verbose:
-        print(f"[asm] {asm_file} -> {obj_file} (uasm.py)", file=sys.stderr)
+        print(f"[asm] {asm_file} -> {obj_file} (uasm.py, {format})",
+              file=sys.stderr)
 
 
 def link_to_binary(objs, out_file, target, export_symbols=None,
                    verbose=False):
-    """用 link.py 链接 .obj：支持 exe 与 dll（含导出包装符号映射）。"""
+    """用 link.py 链接目标文件：Windows PE（exe/dll）或 Linux ELF。"""
     try:
-        modules = [link.parse_obj(pathlib.Path(o).read_bytes())
-                   for o in objs]
-        if target == 'dll':
+        modules = [link.load_module(str(o)) for o in objs]
+        if target == 'elf':
+            merged = link.merge_objects(modules)
+            data = link.build_elf(merged)
+        elif target == 'so':
+            pairs = list(export_symbols or [])
+            wrappers = [wrapper for _, wrapper in pairs]
+            merged = link.merge_objects(
+                modules, exports=wrappers, dll=True)
+            # Linux 共享库同样导出宿主可见的 public 函数名；
+            # pcrn_export_<name> 是生成的 SysV ABI 包装符号。
+            for export_name, wrapper in pairs:
+                if wrapper in merged['symbols']:
+                    merged['symbols'][export_name] = \
+                        merged['symbols'][wrapper]
+                elif wrapper in merged['data_labels']:
+                    merged['data_labels'][export_name] = \
+                        merged['data_labels'][wrapper]
+            names = [name for name, _ in pairs]
+            merged['exports'] = names
+            data = link.build_elf(
+                merged, shared=True, dll_name=pathlib.Path(out_file).name,
+                exports=names)
+        elif target == 'dll':
             pairs = list(export_symbols or [])
             wrappers = [wrapper for _, wrapper in pairs]
             merged = link.merge_objects(
@@ -548,78 +553,51 @@ def compile_aot(content, source_path, args, remove_output=None):
         return
     # ---------- 组装 + 链接 ----------
     # 使用纯 Python 的 uasm.py / link.py 汇编与链接，不依赖 MSVC。
-    env = tool_env()
-    compiler = find_compiler()
     obj_file = asm_file.with_suffix('.obj')
+    if args.target in ('elf', 'so'):
+        obj_file = asm_file.with_suffix('.o')
     verbose = getattr(args, 'verbose', False)
 
     # 1. 汇编用户代码
     try:
-        assemble_to_obj(asm_file, obj_file, verbose=verbose)
+        obj_format = 'elf' if args.target in ('elf', 'so') else 'coff'
+        assemble_to_obj(asm_file, obj_file, format=obj_format,
+                        verbose=verbose)
     except ToolError as e:
         print(f"Assemble error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    # 2. 汇编 setjmp.asm
-    setjmp_asm = ROOT_DIR / 'setjmp.asm'
-    setjmp_obj = ROOT_DIR / 'setjmp.obj'
-    if not setjmp_asm.exists():
-        print(f"setjmp.asm not found: {setjmp_asm}", file=sys.stderr)
-        sys.exit(1)
-
-    need_build_setjmp = (
-        not setjmp_obj.exists()
-        or setjmp_asm.stat().st_mtime > setjmp_obj.stat().st_mtime
-    )
-    if need_build_setjmp:
-        try:
-            assemble_to_obj(setjmp_asm, setjmp_obj, verbose=verbose)
-        except ToolError as e:
-            print(f"Assemble error: {e}", file=sys.stderr)
+    # 2. 汇编运行时。全部由项目内置 uasm.py 完成，不再依赖 C 编译器。
+    #    both.asm 平台无关；windows.asm 提供 Win32 平台层，linux.asm 提供
+    #    Linux 系统调用平台层。setjmp.asm 是两边共用的异常/动态调用桥。
+    platform = 'linux' if args.target in ('elf', 'so') else 'windows'
+    runtime_objs = []
+    for asm_path in [ROOT_DIR / 'both.asm', ROOT_DIR / (platform + '.asm'),
+                     ROOT_DIR / 'setjmp.asm']:
+        if not asm_path.exists():
+            print(f"Assembler source not found: {asm_path}", file=sys.stderr)
             sys.exit(1)
-
-    # 3. 编译 runtime.c（使用项目自带的 clang-cl.exe；没有时使用已有的 runtime.obj）
-    #    debug / release 用两个不同的 .obj：release 版编译时加 -DPCRN_RELEASE，
-    #    runtime.c 里记录/打印行列号的代码根本不会编进去。
-    runtime_c = ROOT_DIR / 'runtime.c'
-    if release:
-        runtime_obj = ROOT_DIR / 'runtime.release.obj'
-        other_runtime_obj = ROOT_DIR / 'runtime.obj'
-    else:
-        runtime_obj = ROOT_DIR / 'runtime.obj'
-        other_runtime_obj = ROOT_DIR / 'runtime.release.obj'
-    need_rebuild = (
-        not runtime_obj.exists()
-        or runtime_c.stat().st_mtime > runtime_obj.stat().st_mtime
-    )
-    if need_rebuild and compiler is None and not runtime_obj.exists() \
-            and other_runtime_obj.exists():
-        # 没有编译器：借另一种构建的 .obj（功能相同，只是体积略大一点）
-        print(f"Warning: {LOCAL_COMPILER.name} not found, using "
-              f"{other_runtime_obj.name} instead of {runtime_obj.name}",
-              file=sys.stderr)
-        runtime_obj = other_runtime_obj
-        need_rebuild = False
-    if need_rebuild:
-        if compiler is not None:
-            mode_flags = ['/DPCRN_RELEASE'] if release else []
-            # runtime.c 自带 memcpy/memset，必须无 CRT 编译（/Zl）
-            # clang /O1 会对本运行时的 union/指针别名做过度优化，
-            # 导致关键字参数、默认参数等路径出错；用 /Od 保证语义正确。
-            # -fno-builtin 防止把 my_strlen 优化成未定义的 strlen。
-            cmd = [str(compiler), '/c', '/Od', '/GS-', '/Gy', '/nologo',
-                   '/Zl', '/utf-8', '-fno-builtin', *mode_flags,
-                   str(runtime_c), f'/Fo{runtime_obj}']
-            subprocess.run(cmd, check=True, env=env)
-        elif runtime_obj.exists():
-            print(f"Warning: {LOCAL_COMPILER.name} not found, using existing "
-                  f"{runtime_obj.name} (runtime.c will not be recompiled)",
-                  file=sys.stderr)
+        if asm_path.name == 'both.asm':
+            obj_name = 'both.obj' if platform == 'windows' else 'both.linux.o'
+        elif asm_path.name == 'setjmp.asm':
+            obj_name = ('setjmp.obj' if platform == 'windows'
+                        else 'setjmp.linux.o')
         else:
-            print(f"{LOCAL_COMPILER.name} not found and {runtime_obj.name} is missing; "
-                  f"provide {LOCAL_COMPILER}",
-                  file=sys.stderr)
-            sys.exit(1)
+            obj_name = ('windows.obj' if platform == 'windows'
+                        else 'linux.o')
+        runtime_obj = ROOT_DIR / obj_name
+        if (not runtime_obj.exists()
+                or asm_path.stat().st_mtime > runtime_obj.stat().st_mtime
+                or (ROOT_DIR / 'uasm.py').stat().st_mtime >
+                runtime_obj.stat().st_mtime):
+            try:
+                assemble_to_obj(
+                    asm_path, runtime_obj, format=obj_format,
+                    verbose=verbose)
+            except ToolError as e:
+                print(f"Assemble error: {e}", file=sys.stderr)
+                sys.exit(1)
+        runtime_objs.append(runtime_obj)
 
     if args.target == 'dll':
         if args.output:
@@ -628,6 +606,20 @@ def compile_aot(content, source_path, args, remove_output=None):
             out_file = source_path.with_suffix('.dll')
         else:
             out_file = pathlib.Path('a.dll')
+    elif args.target == 'elf':
+        if args.output:
+            out_file = args.output.with_suffix('.elf')
+        elif source_path is not None:
+            out_file = source_path.with_suffix('.elf')
+        else:
+            out_file = pathlib.Path('a.elf')
+    elif args.target == 'so':
+        if args.output:
+            out_file = args.output.with_suffix('.so')
+        elif source_path is not None:
+            out_file = source_path.with_suffix('.so')
+        else:
+            out_file = pathlib.Path('a.so')
     else:
         if args.output:
             out_file = args.output.with_suffix('.exe')
@@ -640,13 +632,14 @@ def compile_aot(content, source_path, args, remove_output=None):
     # 4. 链接
     try:
         link_to_binary(
-            [obj_file, runtime_obj, setjmp_obj],
+            [obj_file, *runtime_objs],
             out_file, args.target, gen.export_symbols,
             verbose=verbose)
     except ToolError as e:
         print(f"Link error: {e}", file=sys.stderr)
         sys.exit(1)
-    kind = 'DLL' if args.target == 'dll' else 'executable'
+    kind = {'dll': 'DLL', 'elf': 'ELF executable', 'so': 'shared library'}.get(
+        args.target, 'executable')
     print(f"Generated {kind}: {out_file}")
 
     if remove_output:
@@ -708,16 +701,17 @@ def build_parser():
     # ---- compile ----
     p_compile = sub.add_parser('compile', help='AOT compile .pcrn')
     p_compile.add_argument('source', type=pathlib.Path)
-    p_compile.add_argument('--target', choices=['asm', 'exe', 'dll'],
+    p_compile.add_argument('--target', choices=['asm', 'exe', 'dll', 'elf', 'so'],
                            default='exe',
                            help='Target: asm (generate .asm only) / exe (generate .exe)'
-                                ' / dll (generate .dll)')
+                                ' / dll (generate .dll) / elf (Linux x86-64 ELF executable)'
+                                ' / so (Linux x86-64 shared library)')
     p_compile.add_argument('-o', '--output', type=pathlib.Path,
                            help='Output file (.asm / .exe)')
     p_compile.add_argument('--no-asm', action='store_true',
                            help='Disable compile-time __asm__ functions')
     p_compile.add_argument('--no-crt', action='store_true',
-                           help='Legacy flag (runtime.c is always compiled/linked without the CRT)')
+                           help='Legacy flag (the MASM runtime always runs without the CRT)')
     p_compile.add_argument('--remove-output', action='store_true',
                            help='Remove intermediate artifacts after successful compilation '
                                 '(.asm/.obj/.pcrnc), keeping the final .exe/.dll')
@@ -729,8 +723,7 @@ def build_parser():
                            help='Print cache hit/miss messages')
     p_compile.add_argument('--release', action='store_true',
                            help='Release build (AOT only): runtime errors omit [Line X, Col Y]; '
-                                'runtime.c is also compiled separately with -DPCRN_RELEASE '
-                                '(runtime.release.obj), producing a smaller binary; '
+                                'the compiler omits runtime_set_pos calls; '
                                 'the default is debug, with line/column info in errors')
 
     # ---- dump ----

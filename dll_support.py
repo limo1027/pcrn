@@ -8,6 +8,7 @@ import os
 
 from class_and_vars import I32, I64
 
+_IS_WINDOWS = os.name == "nt"
 _CTYPE = {
     'bool': ctypes.c_int32,          # BOOL (4 字节)
     'i32': ctypes.c_int32,
@@ -15,7 +16,8 @@ _CTYPE = {
     'int': ctypes.c_int64,
     'float': ctypes.c_float,
     'double': ctypes.c_double,
-    'str': ctypes.c_wchar_p,
+    # Windows 的 pcrn str 走 UTF-16 wchar_t；Linux 导出/导入使用 UTF-8 char*。
+    'str': ctypes.c_wchar_p if _IS_WINDOWS else ctypes.c_char_p,
     'cstr': ctypes.c_char_p,
     'wstr': ctypes.c_wchar_p,
     'ptr': ctypes.c_void_p,
@@ -125,7 +127,12 @@ def struct_to_native(registry, info, value):
         elif type_name == 'double':
             setattr(obj, field_name, ctypes.c_double(float(v)))
         elif type_name == 'str':
-            setattr(obj, field_name, str(v))
+            if _IS_WINDOWS:
+                setattr(obj, field_name, str(v))
+            else:
+                setattr(obj, field_name,
+                        v if isinstance(v, bytes)
+                        else str(v).encode('utf-8'))
         elif type_name == 'cstr':
             setattr(obj, field_name,
                     v if isinstance(v, bytes) else str(v).encode('utf-8'))
@@ -156,7 +163,11 @@ def struct_from_native(registry, info, obj):
             out[field_name] = (v.decode('utf-8', errors='replace')
                                if isinstance(v, bytes) else (v or ""))
         elif type_name == 'str':
-            out[field_name] = v or ""
+            if _IS_WINDOWS:
+                out[field_name] = v or ""
+            else:
+                out[field_name] = (v.decode('utf-8', errors='replace')
+                                   if isinstance(v, bytes) else (v or ""))
         elif type_name == 'ptr':
             out[field_name] = int(v or 0)
         else:
@@ -172,7 +183,8 @@ class NativeLibrary:
         if not os.path.isabs(load_path) and os.path.exists(load_path):
             load_path = os.path.abspath(load_path)
         try:
-            self.lib = ctypes.WinDLL(load_path)
+            loader = ctypes.WinDLL if _IS_WINDOWS else ctypes.CDLL
+            self.lib = loader(load_path)
         except OSError as e:
             raise PcrnException(
                 'DllNotFoundError', f"failed to load DLL '{path}': {e}")
@@ -238,7 +250,13 @@ class NativeFunction:
         if type_name == 'double':
             return ctypes.c_double(float(value))
         if type_name == 'str':
-            return ctypes.c_wchar_p(value if value is not None else "")
+            if _IS_WINDOWS:
+                return ctypes.c_wchar_p(value if value is not None else "")
+            if isinstance(value, bytes):
+                raw = value
+            else:
+                raw = ("" if value is None else str(value)).encode('utf-8')
+            return ctypes.c_char_p(raw)
         if type_name == 'wstr':
             return ctypes.c_wchar_p(value if value is not None else "")
         if type_name == 'cstr':
@@ -278,6 +296,8 @@ class NativeFunction:
         if t in ('str', 'wstr'):
             if not value:
                 return ""
+            if t == 'str' and not _IS_WINDOWS:
+                return ctypes.string_at(value).decode('utf-8', errors='replace')
             buf = ctypes.cast(ctypes.c_void_p(value),
                               ctypes.POINTER(ctypes.c_wchar))
             return buf[:wcslen(buf)]

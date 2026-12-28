@@ -1,6 +1,0 @@
-C:\Users\Lq\Desktop\uasm+lld\test.asm(3) : Warning A4305: Stackbase automatically changed to RSP to support WIN64 options
-C:\Users\Lq\Desktop\uasm+lld\test.asm(21) : Error A2225: Not supported with current output format: .endprolog
-C:\Users\Lq\Desktop\uasm+lld\test.asm(56) : Error A2184: Use of register assumed to ERROR
-C:\Users\Lq\Desktop\uasm+lld\test.asm(60) : Error A2184: Use of register assumed to ERROR
-C:\Users\Lq\Desktop\uasm+lld\test.asm(64) : Error A2262: Missing .ENDPROLOG: fib
-C:\Users\Lq\Desktop\uasm+lld\test.asm(64) : Error A2169: General Failure

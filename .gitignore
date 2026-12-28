@@ -1,8 +1,13 @@
 *.obj
+*.o
 *.asm
 !setjmp.asm
+!both.asm
+!windows.asm
+!linux.asm
 *.exe
-!clang-cl.exe
+*.elf
+*.so
 __pycache__/
 *.pyc
 *.pcrnc

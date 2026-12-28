@@ -51,7 +51,7 @@ runtime_longjmp ENDP
 ; 按 Windows x64 ABI 动态调用：前 4 个参数按位置进 rcx/rdx/r8/r9 或 xmm0-3，
 ; 其余参数放到栈上。types 每 2 位表示一个寄存器参数类型：
 ;   0 = 整数/指针, 1 = float, 2 = double
-; 返回值 rax；xmm0 写入 runtime.c 的 pcrn_xmm0_result。
+; 返回值 rax；xmm0 写入 both.asm 的 pcrn_xmm0_result。
 EXTERN pcrn_xmm0_result:QWORD
 
 pcrn_invoke PROC

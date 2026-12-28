@@ -6,13 +6,13 @@ pcrn — Readable Native, Python and C
 ║        简单, 兼容, 极致                     ║
 ║                                            ║
 ╚════════════════════════════════════════════╝
-解释执行 + AOT 编译到无 CRT 原生 exe/dll 的一门动态语言
+解释执行 + AOT 编译到无 CRT 原生 exe/dll/ELF 的一门动态语言
 简介
 pcrn 是一门类 Python 语法的动态语言，具有以下特点：
-双模式执行：同一套 IR，既能由 VM 解释执行，也能 AOT 编译为 Windows x64
-汇编，链接成独立无 CRT 的 .exe / .dll
-与原生世界互操作：dll_import 直接调用 Win32/任意 DLL；--target dll 把
-pcrn 编译成 DLL 供 C 宿主调用
+双模式执行：同一套 IR，既能由 VM 解释执行，也能 AOT 编译为 x64 汇编，
+在 Windows 上链接成独立无 CRT 的 .exe / .dll，在 Linux x86-64 上链接成 ELF / .so
+与原生世界互操作：dll_import 调用 Win32/任意 DLL 或 Linux .so；--target dll / so
+把 pcrn 编译成动态库供 C 宿主调用
 动态类型 + 类型注解：a <- 7 自动推断，int x <- 9 显式声明，静态检查器
 提供类型校验与警告
 现代语言特性：闭包、函数重载、多继承、泛型函数（编译期特化）、match-case、
@@ -45,10 +45,12 @@ AOT 编译
 python pcrn.py compile hello.pcrn --target exe   # 独立 exe（无 CRT）
 python pcrn.py compile lib.pcrn --target dll     # 动态库，宿主可直接调用
 python pcrn.py compile hello.pcrn --target asm   # 只生成汇编
+python pcrn.py compile hello.pcrn --target elf   # Linux x86-64 ELF 可执行文件
+python pcrn.py compile lib.pcrn --target so      # Linux x86-64 .so 共享库
 工具链
 命令	说明	
 run test.pcrn	解释执行（也支持直接跑 .pcrnc 缓存）	
-compile test.pcrn	AOT 编译，--target 选择 asm / exe / dll	
+compile test.pcrn	AOT 编译，--target 选择 asm / exe / dll / elf / so
 dump test.pcrnc	反汇编缓存为文本（--flat 拍平嵌套函数）	
 load x.pcrnc.txt -o x.pcrnc	从文本重建缓存（调试用）	
 常用编译选项：
@@ -56,7 +58,7 @@ load x.pcrnc.txt -o x.pcrnc	从文本重建缓存（调试用）
 --no-cache / --used-cache  控制缓存行为
 --remove-output   编译成功后清理中间文件
 --release         AOT release 构建：运行时报错不带 [行 X, 列 Y]（默认 debug 带），
-                  runtime.c 也按 -DPCRN_RELEASE 单独编一份
+                  编译器不发出 runtime_set_pos 调用
 --no-dll          禁用 dll_import（安全沙箱）
 语言速览
 完整语法见 语法库.txt。
@@ -159,7 +161,7 @@ end
                               └───────┬───────┘              └─────────┬─────────┘
                                       │                        uasm.py + link.py
                               ┌───────▼───────┐              ┌─────────▼─────────┐
-                              │interpreter.py │              │ runtime.c (无 CRT)│
+                               │interpreter.py │              │ both.asm (无 CRT) │
                               └───────────────┘              └───────────────────┘
 关键模块
 文件	职责	
@@ -171,11 +173,13 @@ compiler.py	AST → 三地址码 IR，含 AOT 专属降级
 optimizer.py	常量折叠、死代码消除	
 vm.py	字节码虚拟机：标签跳转、异常表、with 栈展开	
 interpreter.py	解释器：内置函数、运算、属性、调用分发	
-asm.py	IR → MASM 汇编（Windows x64 ABI，无 CRT）	
-runtime.c	无 CRT 运行时：值系统、BigInt、字典、异常、DLL 调用	
-setjmp.asm	setjmp/longjmp + pcrn_invoke 动态 DLL 调用	
+asm.py	IR → MASM 汇编（无 CRT；Windows DLL 与 Linux .so 导出包装）
+both.asm	无 CRT 公共运行时：值系统、BigInt、字符串、容器、内建函数、异常
+windows.asm	Windows 平台层：VirtualAlloc/控制台输入输出/ucrtbase 浮点桥/DLL 调用
+linux.asm	Linux 平台层：mmap/read/write/exit_group、libc/libm 浮点桥、dlopen/dlsym、SysV 动态调用、ELF 入口与 .so 导出
+setjmp.asm	setjmp/longjmp + pcrn_invoke 动态 DLL 调用（Windows 平台层使用）
 dl.py	.pcrnc 二进制/文本缓存序列化，SHA-256 校验	
-dll_support.py	解释器侧 ctypes DLL 支持、struct 布局	
+dll_support.py	解释器侧 ctypes DLL/.so 支持、struct 布局
 struct_layout.py	struct 编译期布局计算（C 对齐规则）	
 class_and_vars.py	AST 节点定义 + I64/I32/NULL/UNKNOWN 等核心值类型	
 编译缓存（.pcrnc）
@@ -191,21 +195,21 @@ pcrn load ir.txt -o test.run.pcrnc        # 重建缓存后 run
 AOT 工具链要求
 目标	需要	
 --target asm	无（纯文本输出）	
-exe / dll	uasm.py 汇编 + link.py 链接（纯 Python，无需外部可执行工具）；	
-	runtime.c 由 clang-cl.exe 编译（或直接使用已有 runtime.obj）	
-运行时只依赖 kernel32.dll，无 CRT、无 .NET、无其他运行库。
+exe / dll / elf / so	uasm.py 汇编 + link.py 链接（纯 Python，无需外部可执行工具）
+Windows 运行时只依赖 kernel32.dll（浮点格式化按需加载 ucrtbase.dll），无 CRT、无 .NET。
+Linux 运行时通过 Linux 内核系统调用完成内存与输入输出，浮点桥动态链接 libc/libm。
 设计亮点
 三态空值：none 可作右值/返回值；null 表示未初始化/已释放（使用报错）；
 unknown 是未定义变量的值（参与运算报错，检查器给警告）——把"空"的三种
 含义严格分开
 值语义：a <- b 深拷贝（每个变量独占一份数据）；free(x) 递归释放对象图并置 null；无 CoW / 无引用计数 / 无自动 GC
 AOT 与解释器行为对齐：闭包变量提升为全局槽、code() 静态编译成隐藏函数、
-DLL 导出首次调用时执行模块初始化
+动态库导出（.dll / .so）首次调用时执行模块初始化
 浮点最短 round-trip 输出：dtoa 依次尝试 1..17 位有效数字，double_bits
-比对回环结果；找不到时加载 ucrtbase 的 _gcvt/strtod，再不行退化到自写
-fallback
+比对回环结果；Windows 加载 ucrtbase 的 _gcvt/strtod，Linux 使用 libc 的
+gcvt/strtod 和 libm 的 sqrt，再不行退化到自写 fallback
 struct 双实现：编译期 Python 布局计算（struct_layout.py）与运行时 C 布局
-解析（runtime.c 的 DllLayout），两边遵循同一套 C 对齐规则
+解析（both.asm 的 DllLayout），两边遵循同一套 C 对齐规则
 DLL 调用细节正确：浮点参数走 xmm 寄存器（pcrn_invoke 的 types 位标记）、
 浮点返回值从 pcrn_xmm0_result 读、结构体按尺寸决定走寄存器还是指针
 许可

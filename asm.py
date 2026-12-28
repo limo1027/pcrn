@@ -281,8 +281,11 @@ class AsmGenerator:
         if self.target == 'dll':
             for name, params, ret in self.export_funcs:
                 self.gen_export_wrapper(name, params, ret)
+        elif self.target == 'so':
+            for name, params, ret in self.export_funcs:
+                self.gen_linux_export_wrapper(name, params, ret)
 
-        if self.target == 'dll' and self.export_funcs:
+        if self.target in ('dll', 'so') and self.export_funcs:
             self.emit("")
             self.emit(".data")
             self.emit("pcrn_module_inited dq 0")
@@ -978,6 +981,132 @@ class AsmGenerator:
         elif ret == 'str':
             self.emit(f"    lea rcx, [rbp{res_off}]")
             self.emit("    call runtime_export_to_wide")
+        else:  # none
+            self.emit("    xor eax, eax")
+        self.emit("    leave\n    ret")
+        self.emit(f"{wrapper} ENDP\n")
+
+    def gen_linux_export_wrapper(self, name, params, ret):
+        """为 --target so 生成 SysV AMD64 ABI 的 C 宿主导出包装。
+
+        Linux 上 str 参数/返回使用 UTF-8 的 char*（与 Linux 原生 C ABI 一致），
+        不再做 Windows 的 wchar_t（UTF-16）转换。
+        """
+        wrapper = f"pcrn_export_{name}"
+        self.export_symbols.append((name, wrapper))
+        n = len(params)
+        save_i = {i: -8 * (i + 1) for i in range(6)}
+        save_f = {i: -56 - 8 * i for i in range(8)}
+        args_base = -112 - 16 * n
+        ptr_base = args_base - 8 * n
+        res_off = ptr_base - 16
+        # 多留 32 字节作为调用内部 Windows ABI 运行时函数的 shadow space。
+        frame = ((abs(res_off) + 15) // 16) * 16 + 32
+        empty_label = self.get_string_label("")
+        self.emit(f"; Linux SysV export wrapper: {name}")
+        self.emit(f"{wrapper} PROC")
+        self.emit("    push rbp\n    mov rbp, rsp")
+        self.emit(f"    sub rsp, {frame}")
+        for i, reg in enumerate(('rdi', 'rsi', 'rdx', 'rcx', 'r8', 'r9')):
+            self.emit(f"    mov qword ptr [rbp{save_i[i]}], {reg}")
+        for i in range(8):
+            self.emit(f"    movsd qword ptr [rbp{save_f[i]}], xmm{i}")
+
+        init_label = self.new_label("so_inited")
+        self.emit("    cmp qword ptr [pcrn_module_inited], 0")
+        self.emit(f"    jne {init_label}")
+        self.emit("    mov qword ptr [pcrn_module_inited], 1")
+        self.emit("    call main")
+        self.emit(f"{init_label}:")
+        if self.struct_specs:
+            parts = []
+            for _, sname, fields in self.struct_specs:
+                flist = ','.join(f'{t} {n}' for t, n in fields)
+                parts.append(f'{sname}:{flist}')
+            label = self.get_string_label(';'.join(parts))
+            self.emit(f"    lea rcx, [{label}]")
+            self.emit("    call runtime_dll_register_layouts")
+
+        int_no = 0
+        sse_no = 0
+        stack_no = 0
+        for i, p in enumerate(params):
+            t = p[1]
+            if t in ('float', 'double'):
+                if sse_no < 8:
+                    off = save_f[sse_no]
+                    sse_no += 1
+                else:
+                    off = 16 + 8 * stack_no
+                    stack_no += 1
+            else:
+                if int_no < 6:
+                    off = save_i[int_no]
+                    int_no += 1
+                else:
+                    off = 16 + 8 * stack_no
+                    stack_no += 1
+            src = self._mem(off)
+            dst = args_base + 16 * i
+            if t == 'i64':
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 20")
+                self.emit(f"    mov rax, qword ptr {src}")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            elif t == 'i32':
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 22")
+                self.emit(f"    movsxd rax, dword ptr {src}")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            elif t == 'bool':
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 19")
+                self.emit(f"    mov eax, dword ptr {src}")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            elif t == 'float':
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 1")
+                self.emit(f"    movss xmm0, dword ptr {src}")
+                self.emit("    cvtss2sd xmm0, xmm0")
+                self.emit(f"    movsd qword ptr {self._mem(dst + 8)}, xmm0")
+            elif t == 'double':
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 21")
+                self.emit(f"    mov rax, qword ptr {src}")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            elif t in ('str', 'cstr'):
+                nonnull = self.new_label("so_nonnull")
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 2")
+                self.emit(f"    mov rax, qword ptr {src}")
+                self.emit("    test rax, rax")
+                self.emit(f"    jne {nonnull}")
+                self.emit(f"    lea rax, [{empty_label}]")
+                self.emit(f"{nonnull}:")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            else:  # int / ptr
+                self.emit(f"    mov qword ptr {self._mem(dst)}, 0")
+                self.emit(f"    mov rax, qword ptr {src}")
+                self.emit(f"    mov qword ptr {self._mem(dst + 8)}, rax")
+            self.emit(f"    lea rax, {self._mem(dst)}")
+            self.emit(
+                f"    mov qword ptr {self._mem(ptr_base + 8 * i)}, rax")
+
+        label = self.func_labels.get(name, f"func_{name}")
+        self.emit(f"    lea rcx, {self._mem(res_off)}")
+        self.emit(f"    lea rdx, {self._mem(ptr_base)}")
+        self.emit(f"    mov r8, {n}")
+        self.emit(f"    call {label}")
+        if ret in ('int', 'i64', 'ptr'):
+            self.emit(f"    mov rax, qword ptr {self._mem(res_off + 8)}")
+        elif ret in ('i32', 'bool'):
+            self.emit(f"    mov eax, dword ptr {self._mem(res_off + 8)}")
+        elif ret == 'float':
+            self.emit(f"    movsd xmm0, qword ptr {self._mem(res_off + 8)}")
+            self.emit("    cvtsd2ss xmm0, xmm0")
+        elif ret == 'double':
+            self.emit(f"    movsd xmm0, qword ptr {self._mem(res_off + 8)}")
+        elif ret in ('str', 'cstr'):
+            ret_ok = self.new_label("so_ret_ok")
+            self.emit(f"    mov rax, qword ptr {self._mem(res_off + 8)}")
+            self.emit("    test rax, rax")
+            self.emit(f"    jne {ret_ok}")
+            self.emit(f"    lea rax, [{empty_label}]")
+            self.emit(f"{ret_ok}:")
         else:  # none
             self.emit("    xor eax, eax")
         self.emit("    leave\n    ret")

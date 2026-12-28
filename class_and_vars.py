@@ -1276,7 +1276,7 @@ _NO_MAGIC = object()
 
 
 # ============================================================
-# 值语义：深拷贝与物理释放（与 runtime.c 的 value_clone/value_destroy 对齐）
+# 值语义：深拷贝与物理释放（与 both.asm 的 value_clone/value_destroy 对齐）
 # ============================================================
 
 def clone_value(v):

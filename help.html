@@ -581,7 +581,7 @@ square(5)               # 直接使用，不加前缀</code></pre><h3>命名规�
   - @@X(args...) 编译期路由：X 有 __asm__ → 直接 call（按 PcrnFunc ABI）；
     否则脱糖为 X().__exec__(args...)（旧语义）。
   - shadow space / 栈帧由 asm 手写者自行负责。
-  - 只有 AOT 编译（--target asm/exe/dll）会内联 __asm__；解释执行时若目标类
+  - 只有 AOT 编译（--target asm/exe/dll/elf/so）会内联 __asm__；解释执行时若目标类
     同时实现了 __exec__，回退到旧脱糖语义，否则报「只有 AOT 编译支持」的编译错误。
   - 建议同时实现 __exec__ 和 __asm__：同一个 @@ 调用点解释执行走 __exec__、
     AOT 走 __asm__，两边行为一致（双模式类）。
@@ -849,7 +849,9 @@ end</code></pre><h3>语义</h3><pre><code>* 语义
   - REPL 默认允许 dll_import，可用 --no-dll 禁用。
   - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python main.py compile test.pcrn --target asm    # 生成 .asm
 python main.py compile test.pcrn --target exe    # 生成 .exe
-python main.py compile test.pcrn --target dll    # 生成 .dll</code></pre><h3>--target asm</h3><pre><code>* --target asm
+python main.py compile test.pcrn --target dll    # 生成 .dll
+python main.py compile test.pcrn --target elf    # 生成 Linux x86-64 .elf
+python main.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code></pre><h3>--target asm</h3><pre><code>* --target asm
   - 只生成 .asm，不汇编、不链接。</code></pre><h3>--target exe</h3><pre><code>* --target exe
   - 生成独立可执行文件，无 CRT，/ENTRY:startup。
   - main 是入口，`startup` 调 `main` 后 `ExitProcess`。</code></pre><h3>--target dll</h3><pre><code>* --target dll
@@ -863,7 +865,17 @@ python main.py compile test.pcrn --target dll    # 生成 .dll</code></pre><h3>-
   - .dll 里的 dll_import 仍然可用（运行时 LoadLibrary）。
   - 无 CRT，/DLL /NOENTRY /NODEFAULTLIB。
   - 导出函数名不能重载（C ABI 没有重载）。
-  - 导出函数名不能和 dll_import 声明的函数名冲突。</code></pre><h3>宿主调用示例 (C)</h3><pre><code>* 宿主调用示例 (C)
+  - 导出函数名不能和 dll_import 声明的函数名冲突。</code></pre><h3>--target elf</h3><pre><code>* --target elf
+  - 生成 Linux x86-64 ELF64 可执行文件，入口为 startup。
+  - 系统调用层在 linux.asm；内存/输入输出走 mmap/read/write/exit_group。
+  - ELF 动态链接 libc/libm，用于 gcvt/strtod/sqrt 浮点转换。
+  - Linux 下 dll_import 通过 dlopen/dlsym 调用 .so；Windows 的 exe/dll 目标不受影响。</code></pre><h3>--target so</h3><pre><code>* --target so
+  - 生成 Linux x86-64 SysV AMD64 ABI 共享库（.so）。
+  - 只导出 public def 的顶层函数；参数/返回值类型与 --target dll 相同。
+  - Linux 原生 ABI 下 str 使用 UTF-8 char*（区别于 Windows DLL 的 wchar_t*）。
+  - 导出包装首次调用时执行一次 main 完成全局初始化。
+  - 宿主可用 ctypes.CDLL 或 C 程序 dlopen/dlsym 调用。
+  - pcrn 的 dll_import 可直接加载 .so；解释器与 AOT 走同一套 UTF-8 映射。</code></pre><h3>宿主调用示例 (C)</h3><pre><code>* 宿主调用示例 (C)
   HMODULE h = LoadLibraryA("test.dll");
   int64_t (*add)(int64_t, int64_t) =
       (int64_t (*)(int64_t, int64_t))GetProcAddress(h, "add");
@@ -943,8 +955,8 @@ python main.py compile test.pcrn --target dll    # 生成 .dll</code></pre><h3>-
         python pcrn.py compile x.pcrn --release    # release：报错不带行列号
       release 下编译器根本不发 ('pos', 行, 列) 指令，所以既没有
       runtime_set_pos 调用，也没有位置信息（体积/速度略优）。
-      runtime.c 也会用 -DPCRN_RELEASE 单独编一份（runtime.release.obj），
-      记录/打印行列号的代码整块不编进去。
+      运行时不再需要单独编译：release 版程序不调用 runtime_set_pos，
+      cur_line 保持 0，write_pos() 自然不输出行列号。
       解释执行（run）始终是 debug，等价于带行列号。
       .pcrnc 缓存会把 release 记进 header flags（bit1），debug/release
       缓存不会互相混用。

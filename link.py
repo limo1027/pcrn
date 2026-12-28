@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""link.py — 迷你链接器：把 .asm / .obj 链接成 Windows PE (.exe)
+"""link.py — 迷你链接器：把 .asm / .obj / .o 链接成 Windows PE 或 Linux ELF
 
 用法:
-  python link.py <input.asm|input.obj> [...] -o <out.exe> [-e entry]
+  python link.py <input.asm|input.obj|input.o> [...] -o <out.exe|out.elf|out.so>
+                 [-e entry] [--format pe|elf] [--dll|--shared]
+                 [--export name]... [--dll-name name] [--lib soname]...
   python link.py <input.asm> <out.exe>            (兼容旧用法)
 
-支持: COFF (.obj) 解析与多目标合并、符号解析（GLOBAL/STATIC/PUBLIC）、
-      AMD64 重定位 (REL32/REL32_1..5/ADDR64/ADDR32/ADDR32NB)、
-      多 DLL 导入表、.text/.idata/.data 节、固定基址。
+支持: COFF (.obj) 与 ELF64 (.o) 解析、多目标混合合并、符号解析
+      (GLOBAL/STATIC/PUBLIC)、AMD64 重定位 (REL32/REL32_1..5/ADDR64/
+      ADDR32/ADDR32NB)、PE 导入/导出表；ELF 可执行文件/共享库、
+      动态符号表与 GOT/GLOB_DAT 导入、R_X86_64_RELATIVE 重定位。
 """
 import re
 import struct
@@ -66,6 +69,61 @@ IMAGE_REL_AMD64_ADDR64 = 0x0001
 IMAGE_REL_AMD64_ADDR32 = 0x0002
 IMAGE_REL_AMD64_ADDR32NB = 0x0003
 IMAGE_REL_AMD64_REL32 = 0x0004   # ... 0x0009 = REL32_5
+
+# ELF64 常量 (x86-64, little-endian)
+ELF_MAGIC = b'\x7fELF'
+ET_EXEC = 2
+ET_DYN = 3
+EM_X86_64 = 62
+PT_LOAD = 1
+PT_DYNAMIC = 2
+PT_INTERP = 3
+PT_GNU_STACK = 0x6474E551
+PF_X = 1
+PF_W = 2
+PF_R = 4
+SHT_NULL = 0
+SHT_PROGBITS = 1
+SHT_SYMTAB = 2
+SHT_STRTAB = 3
+SHT_RELA = 4
+SHT_HASH = 5
+SHT_DYNAMIC = 6
+SHT_NOTE = 7
+SHT_NOBITS = 8
+SHT_DYNSYM = 11
+SHF_WRITE = 0x1
+SHF_ALLOC = 0x2
+SHF_EXECINSTR = 0x4
+STB_LOCAL = 0
+STB_GLOBAL = 1
+STB_WEAK = 2
+STT_NOTYPE = 0
+STT_OBJECT = 1
+STT_FUNC = 2
+R_X86_64_64 = 1
+R_X86_64_PC32 = 2
+R_X86_64_PLT32 = 4
+R_X86_64_GLOB_DAT = 6
+R_X86_64_RELATIVE = 8
+R_X86_64_GOTPCREL = 9
+R_X86_64_32 = 10
+R_X86_64_32S = 11
+R_X86_64_GOTPCRELX = 41
+R_X86_64_REX_GOTPCRELX = 42
+DT_NULL = 0
+DT_NEEDED = 1
+DT_HASH = 4
+DT_STRTAB = 5
+DT_SYMTAB = 6
+DT_RELA = 7
+DT_RELASZ = 8
+DT_RELAENT = 9
+DT_STRSZ = 10
+DT_SYMENT = 11
+DT_SONAME = 14
+ELF_PAGE = 0x1000
+ELF_BASE = 0x400000
 
 
 def align(n, a):
@@ -269,6 +327,214 @@ def parse_obj(blob):
 
     return {'sections': sections, 'symbols': symbols,
             'libraries': libraries, 'entry': entry, 'exports': exports}
+
+
+def parse_elf(blob):
+    """解析 AMD64 ELF64 可重定位目标文件 (ET_REL)，返回模块描述 dict。
+
+    返回结构与 parse_obj() 一致（便于共用 merge_objects）：
+    ELF 的 RELA 重定 relocate 被转换成 COFF 风格的“加数写在节内容里”的形式，
+    并使用 COFF 的重定位类型编号；这样多目标合并与后续 PE/ELF 写出都能复用。
+    """
+    if len(blob) < 64 or blob[:4] != ELF_MAGIC:
+        raise ValueError('not an ELF file')
+    if blob[4] != 2:
+        raise NotImplementedError('only 64-bit ELF is supported')
+    if blob[5] != 1:
+        raise NotImplementedError('only little-endian ELF is supported')
+    (e_type, e_machine, e_version, e_entry, e_phoff, e_shoff, e_flags,
+     e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum,
+     e_shstrndx) = struct.unpack_from('<HHIQQQIHHHHHH', blob, 16)
+    if e_type != 1:
+        raise NotImplementedError(
+            f'only relocatable ELF objects (ET_REL) are supported as input, '
+            f'got e_type={e_type}')
+    if e_machine != EM_X86_64:
+        raise NotImplementedError(f'unsupported ELF machine: {e_machine}')
+    if e_shoff == 0 or e_shnum == 0:
+        raise ValueError('ELF object has no section header table')
+    if e_shentsize and e_shentsize != 64:
+        raise NotImplementedError(
+            f'unsupported ELF section header size: {e_shentsize}')
+
+    shdrs = []
+    for i in range(e_shnum):
+        shdrs.append(struct.unpack_from(
+            '<IIQQQQIIQQ', blob, e_shoff + i * 64))
+
+    def section_bytes(sh):
+        _, typ, _, _, off, size, _, _, _, _ = sh
+        if typ == SHT_NOBITS:
+            return b'\x00' * size
+        if size == 0 or off >= len(blob):
+            return b''
+        return blob[off:off + size]
+
+    shstrtab = b''
+    if 0 <= e_shstrndx < len(shdrs):
+        shstrtab = bytes(section_bytes(shdrs[e_shstrndx]))
+
+    def sh_name(sh):
+        if not sh[0]:
+            return ''
+        return _cstr(shstrtab, sh[0])
+
+    # ---------- 节分类 ----------
+    skip_prefixes = ('.rela', '.rel', '.eh_frame', '.note', '.comment',
+                     '.debug', '.gcc_except', '.llvm_addrsig', '.gnu',
+                     '.tdata', '.tbss')
+    sections = []
+    libraries = []
+    entry = None
+    exports = []
+    for idx in range(1, e_shnum):
+        name, typ, flags, addr, offset, size, link, info, align, entsize = \
+            shdrs[idx]
+        name = sh_name(shdrs[idx])
+        sec = {
+            'name': name, 'vsize': size, 'raw_size': size,
+            'raw_ptr': offset, 'rel_ptr': 0, 'nrel': 0,
+            'chars': 0, 'data': bytearray(), 'relocs': [],
+            'type': typ, 'flags': flags, 'link': link, 'info': info,
+            'entsize': entsize, 'align': align,
+        }
+        if name == '.drectve':
+            sec['kind'] = 'drectve'
+            sec['data'] = bytearray(section_bytes(shdrs[idx]))
+            txt = bytes(sec['data']).split(b'\0')[0].decode(
+                'ascii', 'replace')
+            for tok in txt.replace(',', ' ').split():
+                low = tok.lower()
+                if low.startswith('/defaultlib:') or \
+                        low.startswith('-defaultlib:'):
+                    libraries.append(tok.split(':', 1)[1])
+                elif low.startswith('/entry:') or low.startswith('-entry:'):
+                    entry = tok.split(':', 1)[1]
+                elif low.startswith('/export:') or \
+                        low.startswith('-export:'):
+                    exports.append(tok.split(':', 1)[1])
+        elif typ in (SHT_NULL, SHT_SYMTAB, SHT_STRTAB, SHT_RELA,
+                     SHT_NOTE) or typ in (9, 17, 18) or \
+                name in ('.symtab', '.strtab', '.shstrtab') or \
+                name.startswith(skip_prefixes):
+            sec['kind'] = 'skip'
+        elif (flags & SHF_ALLOC) and (flags & SHF_EXECINSTR):
+            sec['kind'] = 'code'
+            sec['chars'] = 0x60000020
+            sec['data'] = bytearray(section_bytes(shdrs[idx]))
+        elif (flags & SHF_ALLOC) and typ == SHT_NOBITS:
+            sec['kind'] = 'bss'
+            sec['chars'] = 0x00000080
+            sec['data'] = bytearray(b'\x00' * size)
+        elif (flags & SHF_ALLOC) and typ in (SHT_PROGBITS, SHT_DYNAMIC,
+                                             14, 15):
+            # .data / .rodata / .init_array / .fini_array 等
+            sec['kind'] = 'data'
+            sec['chars'] = 0xC0000040
+            sec['data'] = bytearray(section_bytes(shdrs[idx]))
+        else:
+            sec['kind'] = 'skip'
+        sec['size'] = len(sec['data'])
+        sections.append(sec)
+
+    # ---------- 符号表 ----------
+    symbols = []
+    symtab_sh = None
+    for sh in shdrs:
+        if sh[1] == SHT_SYMTAB:
+            symtab_sh = sh
+            break
+    if symtab_sh is not None:
+        _, _, _, _, sym_off, sym_size, sym_link, _, _, sym_ent = symtab_sh
+        strtab = b''
+        if 0 <= sym_link < len(shdrs):
+            strtab = bytes(section_bytes(shdrs[sym_link]))
+        ent = sym_ent or 24
+        count = sym_size // ent
+        for i in range(count):
+            st_name, st_info, st_other, st_shndx, st_value, st_size = \
+                struct.unpack_from('<IBBHQQ', blob, sym_off + i * ent)
+            name = _cstr(strtab, st_name) if st_name else ''
+            bind = st_info >> 4
+            typ = st_info & 0xF
+            if st_shndx == 0:
+                secnum = 0
+                sclass = 2
+            elif 1 <= st_shndx < e_shnum:
+                secnum = st_shndx
+                sclass = 2 if bind in (STB_GLOBAL, STB_WEAK) else 3
+            elif st_shndx == 0xFFF1:      # SHN_ABS
+                secnum = 0
+                sclass = 3
+            else:
+                secnum = 0
+                sclass = 2
+            symbols.append({
+                'name': name, 'value': st_value, 'secnum': secnum,
+                'type': 0x20 if typ == STT_FUNC else 0,
+                'sclass': sclass,
+            })
+
+    # ---------- RELA 重定位 → COFF 风格 ----------
+    for idx in range(1, e_shnum):
+        sh = shdrs[idx]
+        typ = sh[1]
+        if typ == 9:      # SHT_REL（无显式加数）
+            target = sh[7]
+            if 1 <= target < e_shnum and \
+                    sections[target - 1]['kind'] in ('code', 'data'):
+                raise NotImplementedError(
+                    'ELF SHT_REL relocations are not supported; use RELA')
+            continue
+        if typ != SHT_RELA:
+            continue
+        target = sh[7]
+        if not (1 <= target < e_shnum):
+            continue
+        sec = sections[target - 1]
+        if sec['kind'] not in ('code', 'data'):
+            continue
+        rel_off, rel_size, rel_ent = sh[4], sh[5], sh[9] or 24
+        for k in range(rel_size // rel_ent):
+            r_offset, r_info, r_addend = struct.unpack_from(
+                '<QQq', blob, rel_off + k * rel_ent)
+            symidx = r_info >> 32
+            rtype = r_info & 0xFFFFFFFF
+            buf = sec['data']
+            if rtype == 0:
+                continue
+            if rtype in (R_X86_64_PC32, R_X86_64_PLT32):
+                if r_offset + 4 > len(buf):
+                    raise ValueError('ELF relocation offset out of range')
+                # COFF REL32: S + A_coff - (P + 4)；ELF PC32: S + A - P
+                coff_type = IMAGE_REL_AMD64_REL32
+                struct.pack_into('<i', buf, r_offset, r_addend + 4)
+            elif rtype == R_X86_64_64:
+                if r_offset + 8 > len(buf):
+                    raise ValueError('ELF relocation offset out of range')
+                coff_type = IMAGE_REL_AMD64_ADDR64
+                struct.pack_into('<q', buf, r_offset, r_addend)
+            elif rtype in (R_X86_64_32, R_X86_64_32S):
+                if r_offset + 4 > len(buf):
+                    raise ValueError('ELF relocation offset out of range')
+                coff_type = IMAGE_REL_AMD64_ADDR32
+                v = r_addend & 0xFFFFFFFF
+                if v >= 0x80000000:
+                    v -= 0x100000000
+                struct.pack_into('<i', buf, r_offset, v)
+            elif rtype in (R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX,
+                           R_X86_64_REX_GOTPCRELX):
+                raise NotImplementedError(
+                    'ELF GOTPCREL relocations are not supported; '
+                    'use rip-relative external references')
+            else:
+                raise NotImplementedError(
+                    f'unsupported ELF relocation type {rtype}')
+            sec['relocs'].append((r_offset, symidx, coff_type))
+
+    return {'sections': sections, 'symbols': symbols,
+            'libraries': libraries, 'entry': entry, 'exports': exports,
+            'format': 'elf'}
 
 
 # ============================================================
@@ -533,9 +799,10 @@ def merge_objects(modules, entry_name=None, exports=None, dll=False):
                             emit_import(imp_name, family + '_iat',
                                         sec['kind'], base + va, tail, addend)
                         else:
-                            raise NotImplementedError(
-                                f'{family} relocation to import {imp_name}; '
-                                f'only __imp_ form is supported')
+                            # 非 __imp_ 的绝对地址引用外部符号：ELF 后端会生成
+                            # 运行期符号重定位；PE 后端会明确报“不支持”。
+                            emit_import(imp_name, family + '_ext',
+                                        sec['kind'], base + va, tail, addend)
                         continue
                 else:
                     qname = sk[1]
@@ -853,13 +1120,559 @@ def build_exe(asm: dict, entry_name=None, dll=False, dll_name='module.dll') -> b
 
 
 # ============================================================
+# ELF64 写出
+# ============================================================
+
+def _elf_hash(name):
+    """ELF SysV 哈希（.hash 节与 DT_HASH 使用）。"""
+    h = 0
+    for c in name.encode('ascii', 'replace'):
+        h = ((h << 4) + c) & 0xFFFFFFFF
+        g = h & 0xF0000000
+        if g:
+            h ^= g >> 24
+        h &= ~g
+    return h & 0xFFFFFFFF
+
+
+def _elf_align(n, a):
+    return (n + a - 1) & ~(a - 1)
+
+
+def build_elf(asm: dict, entry_name=None, shared=False, dll_name='module.so',
+              needed_libs=None, exports=None, interp=None) -> bytes:
+    """把 merge_objects() 的结果写出成 x86-64 Linux ELF 文件。
+
+    - shared=False: ET_EXEC 可执行文件（固定基址 0x400000）
+    - shared=True:  ET_DYN 共享库（可导出符号，可重复被 dlopen/依赖加载）
+    外部符号（asm['externs']）通过 GOT + R_X86_64_GLOB_DAT 动态解析，
+    默认依赖 libc.so.6；数据里的绝对地址在共享库中生成 R_X86_64_RELATIVE。
+    """
+    import os
+
+    code = bytearray(asm.get('code', b''))
+    data = bytearray(asm.get('data', b''))
+    data_raw_size = asm.get('data_raw_size', len(data))
+    data_raw_size = min(data_raw_size, len(data))
+    data_labels = asm.get('data_labels', {})
+    code_symbols = asm.get('symbols', {})
+    code_labels = asm.get('labels', {})
+    externs = list(asm.get('externs', []))
+    relocs = list(asm.get('relocs', []))
+
+    base = 0 if shared else ELF_BASE
+    text_rva = ELF_PAGE
+
+    def defined_rva(name):
+        if name in data_labels:
+            return data_rva + data_labels[name]
+        if name in code_symbols:
+            return text_rva + code_symbols[name]
+        if name in code_labels:
+            return text_rva + code_labels[name]
+        raise NotImplementedError(f'unresolved external symbol: {name}')
+
+    # ---------- 导出符号 ----------
+    if exports is not None:
+        export_names = sorted(set(exports))
+    elif shared:
+        export_names = sorted(set(asm.get('exports', [])))
+    else:
+        export_names = []
+    export_names = [n for n in export_names if n]
+    export_set = set(export_names)
+    export_infos = []
+    for name in export_names:
+        if name in data_labels:
+            export_infos.append((name, 'data'))
+        elif name in code_symbols or name in code_labels:
+            export_infos.append((name, 'code'))
+        else:
+            raise NotImplementedError(f'export symbol not found: {name}')
+
+    # ---------- 导入符号 / GOT / 跳板 ----------
+    import_names = sorted(set(externs) - export_set)
+    import_set = set(import_names)
+
+    thunk_syms = []
+    got_syms = []
+    for sec, pos, sym, kind, tail, addend in relocs:
+        if kind == 'rel32_thunk' or kind.endswith('_iat'):
+            if sym not in import_set:
+                raise NotImplementedError(
+                    f'unresolved external symbol: {sym}')
+            if sym not in got_syms:
+                got_syms.append(sym)
+            if kind == 'rel32_thunk' and sym not in thunk_syms:
+                thunk_syms.append(sym)
+        elif kind.endswith('_ext'):
+            if sym not in import_set:
+                raise NotImplementedError(
+                    f'unresolved external symbol: {sym}')
+
+    THUNK_SIZE = 6
+    thunk_offsets = {}
+    for sym in thunk_syms:
+        thunk_offsets[sym] = len(code)
+        code.extend(b'\xFF\x25\x00\x00\x00\x00')   # jmp qword ptr [rip+got]
+    code_len = len(code)
+    got_index = {sym: i for i, sym in enumerate(got_syms)}
+
+    # ---------- 依赖库 / 解释器 ----------
+    if needed_libs is None:
+        libs = []
+        for lib in asm.get('libraries', []):
+            b = lib.rsplit('\\', 1)[-1].rsplit('/', 1)[-1].strip('<>')
+            if '.so' in b and b.lower() not in [x.lower() for x in libs]:
+                libs.append(b)
+        if import_names and not libs:
+            libs = ['libc.so.6']
+    else:
+        libs = [str(x) for x in needed_libs]
+    interp_name = interp or '/lib64/ld-linux-x86-64.so.2'
+    dynamic = bool(import_names) or shared or bool(export_infos)
+
+    # ---------- 动态字符串 / 动态符号 / 哈希 ----------
+    dynstr = bytearray(b'\x00')
+    dyn_name_off = {}
+
+    def dyn_name(name):
+        if name not in dyn_name_off:
+            dyn_name_off[name] = len(dynstr)
+            dynstr.extend(name.encode('ascii', 'replace') + b'\x00')
+        return dyn_name_off[name]
+
+    for name, _ in export_infos:
+        dyn_name(name)
+    for name in import_names:
+        dyn_name(name)
+    for lib in libs:
+        dyn_name(lib)
+    if shared and dll_name:
+        dyn_name(dll_name)
+
+    nexports = len(export_infos)
+    nimports = len(import_names)
+    ndynsym = 1 + nexports + nimports
+    dynsym_index = {}
+    for i, (name, _) in enumerate(export_infos):
+        dynsym_index[name] = 1 + i
+    for i, name in enumerate(import_names):
+        dynsym_index[name] = 1 + nexports + i
+
+    hash_blob = b''
+    if export_infos:
+        nbucket = max(1, nexports)
+        buckets = [0] * nbucket
+        chains = [0] * ndynsym
+        for i, (name, _) in enumerate(export_infos):
+            idx = 1 + i
+            b = _elf_hash(name) % nbucket
+            chains[idx] = buckets[b]
+            buckets[b] = idx
+        hash_blob = struct.pack('<II', nbucket, ndynsym) + \
+            struct.pack(f'<{nbucket}I', *buckets) + \
+            struct.pack(f'<{ndynsym}I', *chains)
+
+    # ---------- 统计运行期重定位 ----------
+    ext_reloc_count = 0
+    relative_count = 0
+    for sec, pos, sym, kind, tail, addend in relocs:
+        if kind.endswith('_ext'):
+            if kind in ('addr32nb_ext',):
+                raise NotImplementedError(
+                    f'ELF does not support image-relative external '
+                    f'relocation: {sym}')
+            ext_reloc_count += 1
+        elif kind in ('addr32', 'addr32_iat') and shared:
+            raise NotImplementedError(
+                'ELF shared library cannot use 32-bit absolute address '
+                f'relocation to {sym}')
+        elif shared and kind in ('addr64', 'addr64_iat'):
+            relative_count += 1
+    nrela = len(got_syms) + ext_reloc_count + relative_count
+
+    # ---------- 动态段标签（先算数量，布局后回填地址） ----------
+    tags = []
+    if dynamic:
+        for lib in libs:
+            tags.append((DT_NEEDED, dyn_name_off[lib]))
+        if hash_blob:
+            tags.append((DT_HASH, 'hash'))
+        tags.append((DT_STRTAB, 'dynstr'))
+        tags.append((DT_SYMTAB, 'dynsym'))
+        tags.append((DT_STRSZ, len(dynstr)))
+        tags.append((DT_SYMENT, 24))
+        if nrela:
+            tags.append((DT_RELA, 'rela'))
+            tags.append((DT_RELASZ, 24 * nrela))
+            tags.append((DT_RELAENT, 24))
+        if shared and dll_name:
+            tags.append((DT_SONAME, dyn_name_off[dll_name]))
+        tags.append((DT_NULL, 0))
+    dynamic_size = 16 * len(tags)
+
+    # ---------- 文件/内存布局 ----------
+    text_off = ELF_PAGE
+    ro_secs = []            # (name, size, align, content_name)
+    if dynamic and not shared:
+        ro_secs.append(('.interp', len(interp_name) + 1, 1, 'interp'))
+    if dynamic:
+        ro_secs.append(('.dynsym', 24 * ndynsym, 8, 'dynsym'))
+        ro_secs.append(('.dynstr', len(dynstr), 1, 'dynstr'))
+        if hash_blob:
+            ro_secs.append(('.hash', len(hash_blob), 8, 'hash'))
+        if nrela:
+            ro_secs.append(('.rela.dyn', 24 * nrela, 8, 'rela'))
+
+    ro_off = _elf_align(text_off + code_len, ELF_PAGE)
+    ro_layout = {}
+    cursor = 0
+    for name, size, align, content_name in ro_secs:
+        cursor = _elf_align(cursor, align)
+        ro_layout[content_name] = {'off': cursor, 'size': size,
+                                   'rva': ro_off + cursor}
+        ro_layout[name] = ro_layout[content_name]
+        cursor += size
+    ro_len = cursor
+
+    rw_off = _elf_align(ro_off + ro_len, ELF_PAGE)
+    rw_cursor = 0
+    dynamic_rel = None
+    if dynamic:
+        dynamic_rel = _elf_align(rw_cursor, 8)
+        rw_cursor = dynamic_rel + dynamic_size
+    got_rel = None
+    if got_syms:
+        got_rel = _elf_align(rw_cursor, 8)
+        rw_cursor = got_rel + 8 * len(got_syms)
+    data_rel = None
+    data_rva = rw_off
+    if data_raw_size:
+        data_rel = _elf_align(rw_cursor, 8)
+        data_rva = rw_off + data_rel
+        rw_cursor = data_rel + data_raw_size
+    bss_rel = None
+    bss_size = 0
+    bss_start_in_data = _elf_align(data_raw_size, 8)
+    if len(data) > bss_start_in_data:
+        bss_size = len(data) - bss_start_in_data
+        bss_rel = _elf_align(rw_cursor, 8)
+        rw_cursor = bss_rel + bss_size
+    rw_filesz = (data_rel + data_raw_size) if data_raw_size else rw_cursor
+    if bss_size and not data_raw_size:
+        rw_filesz = rw_cursor - bss_size if rw_filesz == rw_cursor else rw_filesz
+    rw_memsz = rw_cursor
+    has_rw = bool(dynamic or got_syms or data_raw_size or bss_size)
+    got_rva = (rw_off + got_rel) if got_rel is not None else None
+
+    def got_slot_rva(sym):
+        if sym not in got_index or got_rva is None:
+            raise NotImplementedError(f'unresolved external symbol: {sym}')
+        return got_rva + 8 * got_index[sym]
+
+    # 回填跳板: FF 25 <disp32>
+    for sym in thunk_syms:
+        thunk_rva = text_rva + thunk_offsets[sym]
+        disp = got_slot_rva(sym) - (thunk_rva + THUNK_SIZE)
+        struct.pack_into('<i', code, thunk_offsets[sym] + 2, disp)
+
+    # ---------- 回填重定位，并收集动态重定位 ----------
+    dyn_relas = []          # (rtype, offset_rva, symidx, addend)
+    for sym in got_syms:
+        dyn_relas.append((R_X86_64_GLOB_DAT, got_slot_rva(sym),
+                          dynsym_index[sym], 0))
+
+    for sec, pos, sym, kind, tail, addend in relocs:
+        buf = code if sec == 'code' else data
+        site_rva = (text_rva + pos) if sec == 'code' else (data_rva + pos)
+
+        if kind == 'rel32':
+            target_rva = defined_rva(sym)
+            val = target_rva - (site_rva + 4 + tail) + addend
+            struct.pack_into('<i', buf, pos, val)
+        elif kind == 'rel32_thunk':
+            target_rva = text_rva + thunk_offsets[sym]
+            val = target_rva - (site_rva + 4 + tail) + addend
+            struct.pack_into('<i', buf, pos, val)
+        elif kind == 'rel32_iat':
+            target_rva = got_slot_rva(sym)
+            val = target_rva - (site_rva + 4 + tail) + addend
+            struct.pack_into('<i', buf, pos, val)
+        elif kind in ('addr64', 'addr64_iat'):
+            target_rva = (defined_rva(sym) if kind == 'addr64'
+                          else got_slot_rva(sym))
+            if shared:
+                struct.pack_into('<Q', buf, pos, 0)
+                dyn_relas.append((R_X86_64_RELATIVE, site_rva, 0,
+                                  target_rva + addend))
+            else:
+                struct.pack_into('<Q', buf, pos,
+                                 base + target_rva + addend)
+        elif kind == 'addr64_ext':
+            struct.pack_into('<Q', buf, pos, 0)
+            dyn_relas.append((R_X86_64_64, site_rva,
+                              dynsym_index[sym], addend))
+        elif kind in ('addr32', 'addr32_iat'):
+            target_rva = (defined_rva(sym) if kind == 'addr32'
+                          else got_slot_rva(sym))
+            struct.pack_into('<I', buf, pos,
+                             (base + target_rva + addend) & 0xFFFFFFFF)
+        elif kind == 'addr32_ext':
+            struct.pack_into('<I', buf, pos, 0)
+            dyn_relas.append((R_X86_64_32, site_rva,
+                              dynsym_index[sym], addend))
+        elif kind in ('addr32nb', 'addr32nb_iat'):
+            target_rva = (defined_rva(sym) if kind == 'addr32nb'
+                          else got_slot_rva(sym))
+            struct.pack_into('<I', buf, pos,
+                             (target_rva + addend) & 0xFFFFFFFF)
+        else:
+            raise NotImplementedError(f'unsupported relocation kind {kind}')
+
+    # ---------- 动态符号表内容 ----------
+    data_shndx = 2 if data_raw_size else 0
+    bss_shndx = (3 if data_raw_size else 2) if bss_size else 0
+    dynsym_blob = bytearray(24)     # null symbol
+    for name, kind_ in export_infos:
+        value = base + defined_rva(name)
+        if kind_ == 'code':
+            info = (STB_GLOBAL << 4) | STT_FUNC
+            shndx = 1
+        else:
+            info = (STB_GLOBAL << 4) | STT_OBJECT
+            shndx = data_shndx
+        dynsym_blob.extend(struct.pack(
+            '<IBBHQQ', dyn_name_off[name], info, 0, shndx, value, 0))
+    for name in import_names:
+        dynsym_blob.extend(struct.pack(
+            '<IBBHQQ', dyn_name_off[name],
+            (STB_GLOBAL << 4) | STT_NOTYPE, 0, 0, 0, 0))
+
+    # ---------- 动态重定位节内容 ----------
+    rela_blob = bytearray()
+    for rtype, offset_rva, symidx, addend in dyn_relas:
+        r_info = (symidx << 32) | rtype
+        rela_blob.extend(struct.pack(
+            '<QQq', base + offset_rva, r_info, addend))
+
+    # ---------- 动态节内容 ----------
+    dyn_blob = bytearray()
+    for tag, val in tags:
+        if isinstance(val, str):
+            if val == 'hash':
+                val = base + ro_layout['.hash']['rva']
+            elif val == 'dynstr':
+                val = base + ro_layout['.dynstr']['rva']
+            elif val == 'dynsym':
+                val = base + ro_layout['.dynsym']['rva']
+            elif val == 'rela':
+                val = base + ro_layout['.rela.dyn']['rva']
+            else:
+                val = 0
+        dyn_blob.extend(struct.pack('<QQ', tag, val & 0xFFFFFFFFFFFFFFFF))
+
+    # ---------- 调试用静态符号表 ----------
+    static_strtab = bytearray(b'\x00')
+    static_name_off = {}
+
+    def static_name(name):
+        if name not in static_name_off:
+            static_name_off[name] = len(static_strtab)
+            static_strtab.extend(name.encode('ascii', 'replace') + b'\x00')
+        return static_name_off[name]
+
+    static_syms = [(0, 0, 0, 0, 0, 0)]
+    seen_static = set()
+
+    def add_static(name, value, shndx, stype):
+        if name in seen_static or shndx == 0:
+            return
+        seen_static.add(name)
+        static_syms.append((static_name(name),
+                            (STB_GLOBAL << 4) | stype, 0, shndx, value, 0))
+
+    for name, off in code_symbols.items():
+        add_static(name, base + text_rva + off, 1, STT_FUNC)
+    for name, off in code_labels.items():
+        add_static(name, base + text_rva + off, 1, STT_NOTYPE)
+    for name, off in data_labels.items():
+        if data_shndx and off < data_raw_size:
+            shndx = data_shndx
+            value = base + data_rva + off
+        else:
+            shndx = bss_shndx
+            if bss_rel is None:
+                continue
+            value = base + rw_off + bss_rel + (off - bss_start_in_data)
+        add_static(name, value, shndx, STT_OBJECT)
+    symtab_blob = bytearray()
+    for ent in static_syms:
+        symtab_blob.extend(struct.pack('<IBBHQQ', *ent))
+
+    # ---------- 节定义 ----------
+    sec_defs = []
+
+    def add_sec(name, stype, flags, rva, offset, size, content=b'',
+                link_name=None, info=0, align=1, entsize=0):
+        sec_defs.append({
+            'name': name, 'type': stype, 'flags': flags, 'rva': rva,
+            'offset': offset, 'size': size, 'content': bytes(content),
+            'link_name': link_name, 'info': info, 'align': align,
+            'entsize': entsize,
+        })
+
+    add_sec('.text', SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR,
+            text_rva, text_off, code_len, bytes(code), align=16)
+    if data_raw_size:
+        add_sec('.data', SHT_PROGBITS, SHF_ALLOC | SHF_WRITE,
+                data_rva, rw_off + data_rel, data_raw_size,
+                bytes(data[:data_raw_size]), align=8)
+    if bss_size:
+        add_sec('.bss', SHT_NOBITS, SHF_ALLOC | SHF_WRITE,
+                rw_off + bss_rel, rw_off + bss_rel, bss_size, align=8)
+    if dynamic and not shared:
+        add_sec('.interp', SHT_PROGBITS, SHF_ALLOC,
+                ro_off + ro_layout['.interp']['off'],
+                ro_off + ro_layout['.interp']['off'],
+                ro_layout['.interp']['size'],
+                interp_name.encode('ascii', 'replace') + b'\x00', align=1)
+    if dynamic:
+        add_sec('.dynsym', SHT_DYNSYM, SHF_ALLOC,
+                ro_off + ro_layout['.dynsym']['off'],
+                ro_off + ro_layout['.dynsym']['off'],
+                ro_layout['.dynsym']['size'], bytes(dynsym_blob),
+                link_name='.dynstr', info=1, align=8, entsize=24)
+        add_sec('.dynstr', SHT_STRTAB, SHF_ALLOC,
+                ro_off + ro_layout['.dynstr']['off'],
+                ro_off + ro_layout['.dynstr']['off'],
+                ro_layout['.dynstr']['size'], bytes(dynstr), align=1)
+        if hash_blob:
+            add_sec('.hash', SHT_HASH, SHF_ALLOC,
+                    ro_off + ro_layout['.hash']['off'],
+                    ro_off + ro_layout['.hash']['off'],
+                    len(hash_blob), hash_blob,
+                    link_name='.dynsym', align=8, entsize=4)
+        if nrela:
+            add_sec('.rela.dyn', SHT_RELA, SHF_ALLOC,
+                    ro_off + ro_layout['.rela.dyn']['off'],
+                    ro_off + ro_layout['.rela.dyn']['off'],
+                    len(rela_blob), bytes(rela_blob),
+                    link_name='.dynsym', align=8, entsize=24)
+        add_sec('.dynamic', SHT_DYNAMIC, SHF_ALLOC | SHF_WRITE,
+                rw_off + dynamic_rel, rw_off + dynamic_rel,
+                len(dyn_blob), bytes(dyn_blob),
+                link_name='.dynstr', align=8, entsize=16)
+    if got_syms:
+        add_sec('.got', SHT_PROGBITS, SHF_ALLOC | SHF_WRITE,
+                got_rva, rw_off + got_rel, 8 * len(got_syms),
+                b'\x00' * (8 * len(got_syms)), align=8)
+    add_sec('.symtab', SHT_SYMTAB, 0, None, 0, len(symtab_blob),
+            bytes(symtab_blob), link_name='.strtab', info=1, align=8,
+            entsize=24)
+    add_sec('.strtab', SHT_STRTAB, 0, None, 0, len(static_strtab),
+            bytes(static_strtab), align=1)
+
+    # 节名字符串表 + 非映射节布局
+    shstrtab = bytearray(b'\x00')
+    name_off = {}
+    all_defs = sec_defs + [{'name': '.shstrtab'}]
+    for d in all_defs:
+        name_off[d['name']] = len(shstrtab)
+        shstrtab.extend(d['name'].encode('ascii') + b'\x00')
+    sec_defs.append({
+        'name': '.shstrtab', 'type': SHT_STRTAB, 'flags': 0, 'rva': None,
+        'offset': 0, 'size': len(shstrtab), 'content': bytes(shstrtab),
+        'link_name': None, 'info': 0, 'align': 1, 'entsize': 0,
+    })
+    name_to_idx = {d['name']: i + 1 for i, d in enumerate(sec_defs)}
+
+    nonalloc_off = _elf_align(rw_off + rw_filesz, 8)
+    cursor = nonalloc_off
+    for d in sec_defs:
+        if d['rva'] is None:
+            cursor = _elf_align(cursor, d['align'] or 1)
+            d['offset'] = cursor
+            cursor += d['size']
+    shoff = _elf_align(cursor, 8)
+    shnum = len(sec_defs) + 1
+    total = shoff + shnum * 64
+
+    # ---------- 装配文件 ----------
+    out = bytearray(total)
+    e_ident = b'\x7fELF' + bytes([2, 1, 1, 0]) + b'\x00' * 8
+    e_type = ET_DYN if shared else ET_EXEC
+    entry_off = _resolve_entry(entry_name, asm, dll=shared)
+    entry_vaddr = 0 if entry_off is None else base + text_rva + entry_off
+
+    # 程序头
+    phdrs = []
+
+    def add_phdr(ptype, flags, off, vaddr, filesz, memsz, align):
+        phdrs.append((ptype, flags, off, vaddr, vaddr, filesz, memsz,
+                      align))
+
+    if dynamic and not shared:
+        add_phdr(PT_INTERP, PF_R,
+                 ro_off + ro_layout['.interp']['off'],
+                 base + ro_off + ro_layout['.interp']['off'],
+                 ro_layout['.interp']['size'],
+                 ro_layout['.interp']['size'], 1)
+    add_phdr(PT_LOAD, PF_R | PF_X, 0, base,
+             text_off + code_len, text_off + code_len, ELF_PAGE)
+    if ro_len:
+        add_phdr(PT_LOAD, PF_R, ro_off, base + ro_off, ro_len, ro_len,
+                 ELF_PAGE)
+    if has_rw:
+        add_phdr(PT_LOAD, PF_R | PF_W, rw_off, base + rw_off,
+                 rw_filesz, rw_memsz, ELF_PAGE)
+    if dynamic:
+        add_phdr(PT_DYNAMIC, PF_R | PF_W, rw_off + dynamic_rel,
+                 base + rw_off + dynamic_rel, dynamic_size, dynamic_size, 8)
+    add_phdr(PT_GNU_STACK, PF_R | PF_W, 0, 0, 0, 0, 16)
+    # PT_PHDR：程序头表自身（位于首个 PT_LOAD 覆盖的头部区域）
+    phdrs.insert(0, (4, PF_R, 64, base + 64, base + 64,
+                     (len(phdrs) + 1) * 56, (len(phdrs) + 1) * 56, 8))
+
+    struct.pack_into('<16sHHIQQQIHHHHHH', out, 0,
+                     e_ident, e_type, EM_X86_64, 1, entry_vaddr,
+                     64, shoff, 0, 64, 56, len(phdrs), 64, shnum,
+                     name_to_idx['.shstrtab'])
+    po = 64
+    for ph in phdrs:
+        struct.pack_into('<IIQQQQQQ', out, po, *ph)
+        po += 56
+
+    # 节内容写入
+    for d in sec_defs:
+        if d['content']:
+            off = d['offset']
+            out[off:off + len(d['content'])] = d['content']
+
+    # 节头表
+    so = shoff + 64
+    for d in sec_defs:
+        link = name_to_idx.get(d['link_name'], 0) if d['link_name'] else 0
+        addr = 0 if d['rva'] is None else base + d['rva']
+        struct.pack_into('<IIQQQQIIQQ', out, so,
+                         name_off[d['name']], d['type'], d['flags'],
+                         addr, d['offset'], d['size'], link, d['info'],
+                         d['align'], d['entsize'])
+        so += 64
+    return bytes(out)
+
+
+# ============================================================
 # 命令行
 # ============================================================
 
 def load_module(path):
-    """按扩展名加载输入：.asm 先汇编成 COFF 再解析，其它当作 COFF (.obj)。"""
+    """加载输入模块：.asm 先汇编，目标文件按文件头自动识别 COFF / ELF。"""
     if path.lower().endswith(('.obj', '.o')):
-        return parse_obj(open(path, 'rb').read())
+        blob = open(path, 'rb').read()
+        if blob[:4] == ELF_MAGIC:
+            return parse_elf(blob)
+        return parse_obj(blob)
     from uasm import assemble, build_obj
     src = open(path, 'r', encoding='utf-8').read()
     return parse_obj(build_obj(assemble(src)))
@@ -871,6 +1684,9 @@ def main(argv):
     dll_flag = False
     exports_cli = []
     dll_name = None
+    fmt_opt = None
+    needed_libs = []
+    interp = None
     i = 1
     while i < len(argv):
         a = argv[i]
@@ -886,8 +1702,20 @@ def main(argv):
         elif a == '--dll':
             dll_flag = True
             i += 1
+        elif a == '--shared':
+            dll_flag = True
+            i += 1
         elif a == '--dll-name':
             dll_name = argv[i + 1]
+            i += 2
+        elif a in ('-f', '--format'):
+            fmt_opt = argv[i + 1].lower()
+            i += 2
+        elif a in ('-l', '--lib', '--needed'):
+            needed_libs.append(argv[i + 1])
+            i += 2
+        elif a == '--interp':
+            interp = argv[i + 1]
             i += 2
         elif a.startswith('-'):
             raise SystemExit(f'unknown option: {a}')
@@ -900,18 +1728,50 @@ def main(argv):
         out = inputs[1]
         inputs = inputs[:1]
     if not inputs or out is None:
-        print('usage: python link.py <in.asm|in.obj> [...] -o <out.exe|out.dll> '
-              '[-e entry] [--dll] [--export name]... [--dll-name name]')
+        print('usage: python link.py <in.asm|in.obj|in.o> [...] '
+              '-o <out.exe|out.dll|out.elf|out.so> '
+              '[-e entry] [--format pe|elf] [--dll|--shared] '
+              '[--export name]... [--dll-name name] [--lib soname]...')
         raise SystemExit(1)
-    is_dll = dll_flag or out.lower().endswith('.dll')
+    suffix = os.path.splitext(out)[1].lower()
+    base_out = os.path.basename(out).lower()
+    is_so = base_out.endswith('.so') or ('.so.' in base_out)
+    if fmt_opt in (None, 'auto'):
+        if suffix in ('.elf', '.out', '') or is_so:
+            fmt = 'elf'
+        else:
+            fmt = 'pe'
+    elif fmt_opt in ('elf', 'elf64'):
+        fmt = 'elf'
+    elif fmt_opt in ('pe', 'coff', 'exe', 'dll'):
+        fmt = 'pe'
+    else:
+        raise SystemExit(f'unknown format: {fmt_opt}')
+    if fmt == 'elf':
+        is_dll = dll_flag or is_so or suffix == '.dll'
+    else:
+        is_dll = dll_flag or suffix == '.dll'
     if dll_name is None:
         dll_name = os.path.basename(out)
     modules = [load_module(p) for p in inputs]
     merged = merge_objects(modules, entry_name=entry, exports=exports_cli,
                            dll=is_dll)
-    exe = build_exe(merged, entry_name=entry, dll=is_dll, dll_name=dll_name)
+    if fmt == 'elf':
+        exe = build_elf(
+            merged, entry_name=entry, shared=is_dll, dll_name=dll_name,
+            needed_libs=needed_libs or None,
+            exports=(exports_cli or None) if not is_dll else None,
+            interp=interp)
+    else:
+        exe = build_exe(merged, entry_name=entry, dll=is_dll,
+                        dll_name=dll_name)
     open(out, 'wb').write(exe)
-    print(f'wrote {out} ({len(exe)} bytes)')
+    if fmt == 'elf':
+        try:
+            os.chmod(out, 0o755)
+        except OSError:
+            pass
+    print(f'wrote {out} ({len(exe)} bytes, {fmt})')
 
 
 if __name__ == '__main__':

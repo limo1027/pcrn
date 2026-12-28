@@ -2588,7 +2588,7 @@ class Compiler:
                 return self.compile_expr(expr.desugar())
             raise CompileError(
                 f"__asm__ on @@{name}(...) is compile-time inline and is only supported by AOT compilation"
-                " (--target asm/exe/dll); for interpreted execution, also implement __exec__",
+                " (--target asm/exe/dll/elf/so); for interpreted execution, also implement __exec__",
                 expr)
         if expr.kwargs:
             raise CompileError(

@@ -5,11 +5,13 @@
 用法：python test/test.py
 
 覆盖：
-  1. test1.pcrn ~ test20.pcrn：AOT 编译成 exe 与解释器输出逐字节一致，
+  1. test1.pcrn ~ test20.pcrn：AOT 编译成原生可执行文件（Windows exe /
+     Linux ELF）与解释器输出逐字节一致，
      预期编译失败用例报错匹配，且不出现 uasm.py 回退；
   2. 未捕获运行时错误的行列号，以及 --release 行为；
   3. 生成器 / 迭代协议负例；
-  4. --target dll 导出（ctypes 调用）与 dll_import 端到端（解释器 + AOT）。
+  4. 动态库导出（ctypes 调用）与 dll_import 端到端（解释器 + AOT）：
+     Windows 使用 --target dll / .dll，Linux 使用 --target so / .so。
 """
 
 import ctypes
@@ -24,6 +26,11 @@ OUT_DIR = os.path.join(HERE, "temp")
 DLL_DIR = os.path.join(OUT_DIR, "test_dll")
 
 TOTAL = 20
+IS_WINDOWS = os.name == "nt"
+AOT_TARGET = "exe" if IS_WINDOWS else "elf"
+AOT_SUFFIX = ".exe" if IS_WINDOWS else ".elf"
+LIB_TARGET = "dll" if IS_WINDOWS else "so"
+LIB_SUFFIX = ".dll" if IS_WINDOWS else ".so"
 
 # 预期编译失败的用例：编号 -> 报错里必须出现的文本
 EXPECT_COMPILE_FAIL = {
@@ -129,7 +136,7 @@ def run_core_tests(python, failures):
         src = os.path.join(HERE, f"test{i}.pcrn")
         aot_bin = os.path.join(OUT_DIR, f"aot_{i}.bin")
         run_bin = os.path.join(OUT_DIR, f"run_{i}.bin")
-        exe = os.path.join(OUT_DIR, f"test{i}.exe")
+        exe = os.path.join(OUT_DIR, f"test{i}{AOT_SUFFIX}")
 
         if not os.path.exists(src):
             print(f"[FAIL] test{i}: cannot find {src}")
@@ -138,7 +145,8 @@ def run_core_tests(python, failures):
 
         # 1. 编译（exe 产到 temp，源文件旁边不留产物）
         r = subprocess.run(
-            [python, pcrn, "compile", src, "--remove-output",
+            [python, pcrn, "compile", src, "--target", AOT_TARGET,
+             "--remove-output",
              "--output", exe, "--verbose"],
             capture_output=True, text=True, cwd=HERE)
         if "falling back" in r.stderr:
@@ -214,12 +222,13 @@ def check_crash_positions(python, failures):
     """跑几个「必定崩溃」的小程序，确认两端的报错都带行列号。"""
     for idx, (name, src, want) in enumerate(CRASH_CASES, 1):
         path = os.path.join(OUT_DIR, f"crash{idx}.pcrn")
-        exe = os.path.join(OUT_DIR, f"crash{idx}.exe")
+        exe = os.path.join(OUT_DIR, f"crash{idx}{AOT_SUFFIX}")
         with open(path, "w", encoding="utf-8") as f:
             f.write(src)
 
         r = subprocess.run(
-            [python, pcrn, "compile", path, "--remove-output", "--output", exe],
+            [python, pcrn, "compile", path, "--target", AOT_TARGET,
+             "--remove-output", "--output", exe],
             capture_output=True, text=True, cwd=HERE)
         if r.returncode != 0:
             print(f"[FAIL] crash position {name}: compile failed "
@@ -250,11 +259,12 @@ def check_release_mode(python, failures):
     """--release（仅 AOT）：崩溃报错不带行列号；正常程序输出与 debug 一致。"""
     name, src, _ = CRASH_CASES[0]
     path = os.path.join(OUT_DIR, "crash_release.pcrn")
-    exe = os.path.join(OUT_DIR, "crash_release.exe")
+    exe = os.path.join(OUT_DIR, f"crash_release{AOT_SUFFIX}")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     r = subprocess.run(
-        [python, pcrn, "compile", path, "--release", "--remove-output",
+        [python, pcrn, "compile", path, "--target", AOT_TARGET,
+         "--release", "--remove-output",
          "--output", exe], capture_output=True, text=True, cwd=HERE)
     if r.returncode != 0:
         print(f"[FAIL] release crash case failed to compile: "
@@ -280,9 +290,10 @@ def check_release_mode(python, failures):
         failures.append("release test2")
         return
     src = os.path.join(HERE, "test2.pcrn")
-    exe = os.path.join(OUT_DIR, "test2_release.exe")
+    exe = os.path.join(OUT_DIR, f"test2_release{AOT_SUFFIX}")
     r = subprocess.run(
-        [python, pcrn, "compile", src, "--release", "--remove-output",
+        [python, pcrn, "compile", src, "--target", AOT_TARGET,
+         "--release", "--remove-output",
          "--output", exe], capture_output=True, text=True, cwd=HERE)
     if r.returncode != 0:
         print(f"[FAIL] release compile of test2 failed: "
@@ -353,30 +364,30 @@ def check_dll_compile(python, failures):
     base = os.path.join(DLL_DIR, "lib")
     r, out = run_checked(
         python,
-        ["compile", src, "--target", "dll", "--remove-output", "--verbose",
+        ["compile", src, "--target", LIB_TARGET, "--remove-output", "--verbose",
          "--no-cache", "-o", base],
         failures, "test_dll compile")
     if r is None:
         return None
-    dll = base + ".dll"
+    dll = base + LIB_SUFFIX
     if not os.path.exists(dll):
         print(f"[FAIL] test_dll: missing {dll}")
         failures.append("test_dll output")
         return None
     leftovers = [suffix for suffix in
-                 (".asm", ".obj", ".def", ".lib", ".exp", ".aot.pcrnc")
+                 (".asm", ".obj", ".o", ".def", ".lib", ".exp", ".aot.pcrnc")
                  if os.path.exists(base + suffix)]
     if leftovers:
         print(f"[FAIL] test_dll: intermediate files not removed: {leftovers}")
         failures.append("test_dll remove-output")
         return None
-    print("[PASS] test_dll compile (--target dll, --remove-output)")
+    print(f"[PASS] test_dll compile (--target {LIB_TARGET}, --remove-output)")
     return dll
 
 
 def check_dll_exports(dll, failures):
     try:
-        lib = ctypes.WinDLL(dll)
+        lib = ctypes.WinDLL(dll) if IS_WINDOWS else ctypes.CDLL(dll)
     except OSError as e:
         print(f"[FAIL] test_dll load: {e}")
         failures.append("test_dll load")
@@ -409,9 +420,15 @@ def check_dll_exports(dll, failures):
         print("[PASS] test_dll scalar exports (int/i32/float/double/sum5)")
 
     try:
-        lib.greet.restype = ctypes.c_wchar_p
-        lib.greet.argtypes = [ctypes.c_wchar_p]
-        assert lib.greet("pcrn") == "Hello, pcrn"
+        if IS_WINDOWS:
+            lib.greet.restype = ctypes.c_wchar_p
+            lib.greet.argtypes = [ctypes.c_wchar_p]
+            assert lib.greet("pcrn") == "Hello, pcrn"
+        else:
+            # Linux 原生 ABI 下 pcrn str 映射为 UTF-8 char*。
+            lib.greet.restype = ctypes.c_char_p
+            lib.greet.argtypes = [ctypes.c_char_p]
+            assert lib.greet(b"pcrn") == b"Hello, pcrn"
 
         lib.truthy.restype = ctypes.c_int32
         lib.truthy.argtypes = [ctypes.c_int64]
@@ -469,12 +486,12 @@ def check_dll_import(python, dll, failures):
     base = os.path.join(DLL_DIR, "host")
     r, compile_out = run_checked(
         python,
-        ["compile", src, "--target", "exe", "--remove-output", "--verbose",
+        ["compile", src, "--target", AOT_TARGET, "--remove-output", "--verbose",
          "--no-cache", "-o", base],
         failures, "test_dll AOT dll_import compile")
     if r is None:
         return
-    exe = base + ".exe"
+    exe = base + AOT_SUFFIX
     r = subprocess.run([exe], capture_output=True, text=True, cwd=HERE)
     out = ((r.stdout or "") + (r.stderr or "")).replace("\r\n", "\n")
     if r.returncode != 0 or out != expected:

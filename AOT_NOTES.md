@@ -20,16 +20,20 @@ python pcrn.py run example/fs_usage.pcrn
 ```
 
 - `compile --target asm` 只生成汇编文本。
-- `compile --target exe/dll` 使用项目内的纯 Python 工具 `uasm.py`（汇编）与
-  `link.py`（链接）完成；`runtime.c` 由项目目录内的 `clang-cl.exe` 编译。
-  没有编译器时，如果已有 `runtime.obj`，会直接使用预编译对象。
+- `compile --target exe/dll/elf/so` 使用项目内的纯 Python 工具 `uasm.py`（汇编）与
+  `link.py`（链接）完成。运行时全部是 MASM：`both.asm`（公共运算与值系统）、
+  `windows.asm`（Win32 平台层）、`linux.asm`（Linux 系统调用平台层）；
+  不再需要 C 编译器或预编译的 `runtime.obj`。
 - `compile --target dll` 生成无 CRT 的 `.dll`，只导出 `public def` 的顶层函数
   （C ABI 包装符号 + PE 导出表）。
+- `compile --target elf` / `--target so` 生成 Linux x86-64 ELF64 可执行文件与
+  SysV AMD64 ABI 共享库；`.so` 导出同样只暴露 `public def` 的顶层函数。
 - `compile --remove-output` 在成功链接后删除本次生成的中间文件
-  （`.asm` / `.obj` / `.pcrnc`），只保留最终 `.exe` / `.dll`。
+  （`.asm` / `.obj` / `.o` / `.pcrnc`），只保留最终 `.exe` / `.dll` / `.elf` / `.so`。
   `--target asm` 时保留 `.asm`，只清理编译缓存。
-- AOT 运行时会动态加载 `ucrtbase.dll`（Windows 自带）里的 `_gcvt` / `strtod` / `sqrt`，
-  用于生成和 Python `repr` 一致的“最短 round-trip”浮点字符串。
+- AOT 运行时用于生成和 Python `repr` 一致的“最短 round-trip”浮点字符串：
+  Windows 动态加载 `ucrtbase.dll`（Windows 自带）里的 `_gcvt` / `strtod` / `sqrt`，
+  Linux 使用动态链接 libc 的 `gcvt` / `strtod` 与 libm 的 `sqrt`。
 - `run --no-dll` / REPL 的 `--no-dll` 会禁用 `dll_import`。
 - `.pcrnc` 缓存会检查源文件内容 hash，以及源文件、被 `import` 的模块与缓存的
   修改时间：任一源文件比缓存新就自动重编。
@@ -45,6 +49,9 @@ python test/test.py        # 完整回归：test1..test20 一致性 + 崩溃/rel
 `test/test.py` 对每个 `testN.pcrn`：`compile --remove-output -o temp/testN.exe` →
 跑 exe 取 stdout → `pcrn.py run` 同一份源码取 stdout → 两份输出逐行比对
 （统一 CRLF/LF：解释器走 Python 文本流是 CRLF，AOT 直接写 LF）。
+在 Linux（含 WSL）上脚本会自动改用 `--target elf` 和 `.elf` 可执行文件；
+动态库测试保留在同一份回归中，改用 `--target so` / `.so`、`ctypes.CDLL`，
+Linux 的 `str` 导出/导入按 UTF-8 `char*` 传递。
 `test11` / `test12` 是**预期编译失败**的负例，脚本改为断言编译失败 +
 报错信息里含约定文本。exe 和两份 stdout 都落在 `test/temp/`。
 
@@ -87,14 +94,18 @@ token 对比。
 `test12` 不能补 `__exec__`：补上之后 `run` 模式会回退到 `__exec__` 并成功运行，
 它就不再是负例了。
 
-回归前只需确认 `clang-cl.exe` 或已有 `runtime.obj`；`uasm.py` / `link.py`
-是项目内的纯 Python 模块，无需额外可执行工具。
+回归不需要任何外部可执行工具；`uasm.py` / `link.py` 是项目内的纯 Python 模块，
+运行时由 `both.asm` + `windows.asm`（或 Linux 目标下的 `linux.asm`）+ `setjmp.asm`
+现场汇编。`compile --target elf` / `--target so` 可交叉生成 Linux x86-64
+ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`dll_import`
+通过 `dlopen` / `dlsym` 调用 `.so` 中的导出函数。
 
 ## AOT 架构
 
 `token_parse → ast_parse → checker → compiler(IR) → asm.py(汇编) → uasm.py/link.py`
-配合 `runtime.c` 的动态值运行时（Value 标签 + BigInt + list/dict/class/instance +
-异常 setjmp）。解释器路径是同一份 IR 交 `vm.py` 执行。
+配合 `both.asm` 的动态值运行时（Value 标签 + BigInt + list/dict/class/instance +
+异常 setjmp）。平台相关的系统调用和入口在 `windows.asm` / `linux.asm`。
+解释器路径是同一份 IR 交 `vm.py` 执行。
 
 ### 函数局部变量 / 默认参数
 
@@ -144,7 +155,7 @@ token 对比。
   `PcrnException` 时调用 `e.set_position(...)` 补上位置（异常构造时还不知道位置）。
   `PcrnException.__str__` 保持「类型: 消息」，位置只在 `format_with_pos()` 里出现，
   由 `pcrn.py` 打印崩溃行时使用——这样 pcrn 代码里的 `str(e)` 仍与 AOT 一致。
-- AOT：`asm.py::gen_pos` 生成 `runtime_set_pos(line, col)` 调用；`runtime.c` 记录
+- AOT：`asm.py::gen_pos` 生成 `runtime_set_pos(line, col)` 调用；`both.asm` 记录
   `cur_line` / `cur_col`，`runtime_raise_error` 与 `report_unhandled` 打印
   `[行 X, 列 Y] `。`write_pos()` 用 `itoa10` 拼数字，中文部分按 UTF-8 字节数写。
 - 输出形态（两端一致，前缀各按自己的风格）：
@@ -168,15 +179,9 @@ token 对比。
   - `run`（解释执行）永远是 debug，`--release` 只挂在 `compile` 子命令上。
   - `.pcrnc` header 的 flags 用 bit1 记 release，`is_valid` / `read_pcrnc` 都会校验，
     同一个输出路径下 debug 与 release 缓存不会互相命中（会重编）。
-  - **runtime.c 也按模式分别编译**：release 时 clang-cl 多带 `/DPCRN_RELEASE`，
-    `runtime.c` 里 `cur_line` / `cur_col` / `write_pos()` 整块用
-    `#ifdef PCRN_RELEASE` 排除（`runtime_set_pos` 保留成空函数，便于混链），
-    产物是独立的 `runtime.release.obj`（debug 用 `runtime.obj`），
-    两者按 mtime 各自增量重建；找不到 C 编译器时退回用另一份 .obj 并告警。
-  - 实测（test16）：debug exe 118784 B → release **115712 B**；
-    release exe 里连 "行" / "列" 这两个字的字面量都搜不到，
-    而 debug exe 里在（`write_pos` 的格式串）。`runtime.release.obj` 也比
-    `runtime.obj` 小约 1.1 KB。
+  - 运行时 debug/release 共用同一份 `both.asm` 产物：release 下生成的程序
+    不调用 `runtime_set_pos`，`cur_line` 保持 0，`write_pos()` 自然不输出
+    行列信息；因此不需要单独编译 release 版运行时。
 
 ### struct / dll_import
 
@@ -193,6 +198,11 @@ token 对比。
 - DLL 用 `/NOENTRY` 链接，没有 DllMain；导出包装在第一次被调用时执行一次 `main`，
   完成常量、全局变量、函数定义和 struct 布局注册，因此导出函数中的常量、全局变量
   与解释器行为一致。
+- Linux 下 `dll_import` 改用 `dlopen` + `dlsym`，由 `linux.asm` 的
+  `pcrn_invoke_sysv` 按 SysV AMD64 ABI（整数 rdi/rsi/rdx/rcx/r8/r9、浮点独立
+  xmm0-xmm7、溢出参数按顺序走栈）动态调用；`str` 使用 UTF-8 `char*`。
+  `--target so` 生成的 `pcrn_export_<name>` 包装按同一套 SysV ABI 转换参数/返回值，
+  解释器侧的 `dll_support.py` 在 Linux 使用 `ctypes.CDLL`。
 - `example/fs.pcrn` 是纯 pcrn 文件系统库（`CreateFileW`/`FindFirstFileW` 等）。
   `example/fs_usage.pcrn` 是它的使用测试脚本；`tests/test_fs.py` 会编译成 DLL
   并在解释器与 AOT 下逐字节比对输出。
