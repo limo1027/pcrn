@@ -45,6 +45,7 @@
   - struct:  结构体 (声明内存布局；可作为普通变量类型，也用于 dll_import 签名)
   - buffer:  裸字节缓冲区，new_buffer(n) 创建，支持下标读写
   - generator: 生成器 (函数体含 yield 时调用返回的实例)
+  - coroutine: 协程 (调用 async def 函数返回的惰性实例)
 :::
 
 :::section 下标访问 (list / dict / tuple / str / buffer 一致)
@@ -593,6 +594,55 @@ end
     在定义处分别套一次装饰器。
   - 被装饰的函数不做 int 特化，避免绕过装饰后的函数值。
   - 类方法上的 @ 装饰暂未支持。
+:::
+
+:::section async / await（协程）
+:::code
+11. async / await
+async def fetch(int x) -> int:
+    return x * 2
+end
+
+c <- fetch(21)          # 返回 coroutine 实例，不执行函数体
+print(type(c))          # coroutine
+print(await c)          # 42
+
+async def main() -> int:
+    a <- await fetch(1)
+    return a + (await fetch(2))
+end
+print(await main())     # 5
+:::
+
+:::section async / await 语义
+:::code
+* 语义
+  - async def 定义的函数调用后只返回 coroutine（惰性，函数体尚未执行），
+    参数先保存在 coroutine 里。
+  - await expr 驱动可等待对象执行并返回结果：
+      1) 编译器生成的 coroutine：执行到函数 return 并返回该值；
+      2) 普通对象：调用它的 __await__() 无参方法并返回结果。
+  - async 函数返回类型注解写的是「await 之后得到的结果类型」，
+    而不是 coroutine 类型；函数调用的静态类型是 coroutine。
+  - coroutine 是一次性的：第一次 await 后再次 await 抛 RuntimeError。
+  - async 函数体里可以有嵌套 await、递归 await、循环、条件、try/except。
+  - 顶层（脚本 main）也可以直接 await。
+  - 类方法可以写成 async def，方法里同样用 await self.other()。
+  - type(c) / c is coroutine / match case coroutine 都识别 coroutine。
+:::
+
+:::section async / await 约束
+:::code
+* 约束
+  - await 只能出现在 async 函数体或顶层；普通函数、类体里的 await 报错。
+  - await 的目标静态类型必须是 coroutine / any / unknown / 类实例
+    （类实例可以自行实现 __await__）；await 一个 int 等会报错。
+  - 不支持 async generator（async 函数体里出现 yield 报错）。
+  - 不支持 async 泛型函数（async def T[...] ... 报错）。
+  - 不支持 public async def 的 C ABI 动态库导出。
+  - async 只支持多行 def 形式：不支持单行函数写法，也不支持 @ 装饰器。
+  - 没有并发调度器：await 是同步驱动，没有 gather / sleep / 任务 / 事件循环。
+  - 类方法上的 @ 装饰仍暂未支持（与普通方法一致）。
 :::
 
 :::chapter 六、 面向对象 (类)

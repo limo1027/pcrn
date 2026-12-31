@@ -43,7 +43,7 @@ python pcrn.py run example/fs_usage.pcrn
 ## 测试
 
 ```powershell
-python test/test.py        # 完整回归：test1..test20 一致性 + 崩溃/release + 生成器负例 + DLL
+python test/test.py        # 完整回归：test1..test22 一致性 + 崩溃/release + 生成器/async 负例 + 动态库
 ```
 
 `test/test.py` 对每个 `testN.pcrn`：`compile --remove-output -o temp/testN.exe` →
@@ -78,6 +78,10 @@ Linux 的 `str` 导出/导入按 UTF-8 `char*` 传递。
 | `test/test16.pcrn` | 泛型函数（编译期特化成 `max2__int` / `max2__float`） | 30 |
 | `test/test17.pcrn` | 负例：泛型函数拒绝 `any` 实参 | 期望编译失败 |
 | `test/test18.pcrn` | 负例：实参类型不在泛型白名单里 | 期望编译失败 |
+| `test/test19.pcrn` | 生成器（yield）/ 迭代协议 / StopIteration | 45 |
+| `test/test20.pcrn` | 函数装饰器脱糖（返回、包装、替换、默认参数、生成器） | 13 |
+| `test/test21.pcrn` | i32/i64/float/double/bool 原生标量特化与通用回退 | 13 |
+| `test/test22.pcrn` | async/await（惰性 coroutine、嵌套、方法、异常、单次性） | 20 |
 
 另外 `self_hosting/` 下是用 pcrn 重写工具链的移植（见 `self_hosting/README.md`），
 `python self_hosting/test_token_parse.py` 会把 pcrn 版词法器与 Python 版逐
@@ -118,7 +122,29 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
   （缓存友好），否则编译成表达式、在**定义处**求值一次并存入 `('tmp', 临时变量)`；
   `asm.py::_emit_defaults_array` / `vm.py::_resolve_defaults` 负责把它落到
   栈数组 / `PcrnFunction.defaults`。所以默认值可以是 `g + 1`、`f()` 之类，
-  语义和 Python 一样「只算一次」。带默认参数的函数不做 int 特化。
+  语义和 Python 一样「只算一次」。带默认参数的函数不做原生标量特化。
+
+### 原生标量函数特化（i64 / i32 / float / double / bool）
+
+- 原有的 `func_int` / `func_<name>__int` 是 `i64` 原生整数路径；新增加的
+  `func_native` 支持 `i32`、`i64`、`float`、`double`、`bool`，生成
+  `func_<name>__i32` / `__i64` / `__float` / `__double` / `__bool`
+  （`i64` 的原生路径也用于旧 `func_int` 不覆盖的写法，例如返回 `bool`）。
+- 条件：AOT 编译、参数类型全部相同且为上述类型之一、最多 4 个参数、无默认值/
+  `*args`/`**kwargs`/装饰器/重载/泛型；返回类型与参数类型相同，或数值参数函数
+  返回 `bool`（例如 `def is_pos(float x) -> bool`）。
+- 支持 `+ - *`（`float`/`double` 还支持 `/`）、比较、`and/or/not`、一元负号、
+  局部变量、`if/while`、`break/continue`、表达式赋值、`if ... else ...` 表达式
+  以及递归调用自身。其他写法自动退回通用函数，不改变行为。
+- ABI：`i32/i64/bool` 走 `rcx/rdx/r8/r9` 并返回 `rax`；`float/double` 走
+  `xmm0-xmm3` 并返回 `xmm0`。`i32` 每次运算按 32 位回绕并符号扩展；`bool` 保持 0/1；
+  `float/double` 在栈槽中保存 binary64 位型，运算使用 SSE。
+- 直接调用点在编译期存在类型转换：参数先 `runtime_convert` 到目标类型，返回值再
+  装箱为对应的 `Value` 标签（`i32=22`、`bool=19`、`float=1`、`double=21`）。
+  函数体内部的原生递归调用直接传递裸寄存器值。
+- 每个新特化函数同时保留通用 boxed `func_<name>` 版本，函数值、C 动态库导出和
+  间接调用走通用版本；直接调用仍优先走原生版本。该特化仅 AOT 生效，
+  VM/解释器保持通用 IR。
 
 ### 泛型函数（编译期特化）
 
@@ -137,7 +163,8 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
 
 生成的特化函数落在**根**编译器（`_root()`）的顶层 IR 里，所以从任何函数体里
 第一次用到时都会被定义在所有后续代码之前执行。`.pcrnc` 里存的就是特化后的普通
-函数（`IR_VERSION` 因此 +1 到 5，新增 `pos` 指令后又到 6），解释执行和 AOT
+函数（`IR_VERSION` 因此 +1 到 5，新增 `pos` 指令后又到 6；标量特化到 7；
+新增异步函数异常表 `exception_table` 指令后到 8），解释执行和 AOT
 共用同一份特化结果；AOT 下
 它们就是普通 `func`，走裸汇编。
 
@@ -180,8 +207,34 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
   - `.pcrnc` header 的 flags 用 bit1 记 release，`is_valid` / `read_pcrnc` 都会校验，
     同一个输出路径下 debug 与 release 缓存不会互相命中（会重编）。
   - 运行时 debug/release 共用同一份 `both.asm` 产物：release 下生成的程序
-    不调用 `runtime_set_pos`，`cur_line` 保持 0，`write_pos()` 自然不输出
-    行列信息；因此不需要单独编译 release 版运行时。
+  不调用 `runtime_set_pos`，`cur_line` 保持 0，`write_pos()` 自然不输出
+  行列信息；因此不需要单独编译 release 版运行时。
+
+### async / await（惰性 coroutine）
+
+- 解析：`async` 是 `def` 的前缀关键字；`await` 是一元表达式，编译时脱糖为
+  `obj.__await__()` 方法调用。
+- 检查器：async 函数的调用类型是 `coroutine`（其 `return` 注解写 await 后的
+  结果类型）；允许在 async 函数体和顶层 await；拒绝普通函数/类体里的 await、
+  await 非协程目标、async 函数里的 yield、async 泛型函数、`public async` 导出。
+- 编译器 `_build_async_machine` 生成内部类 `__pcrn_async_<name>_<N>`：
+  - `__init__` 只保存参数（方法还保存 owner 实例），并把局部变量初始化为 none；
+  - `__await__` 恢复执行环境、把 `__done` 置 true、同步执行原函数体并返回结果；
+  - `__coroutine__` 标记方法、`__str__` 返回 `<coroutine>`；
+  - 原函数名变成 wrapper，调用时只构造 helper 实例（函数体延迟到 await）。
+- coroutine 是一次性的：重复 await 抛 `RuntimeError`。普通类只要实现无参
+  `__await__()` 方法，也可以被 await。
+- 类型识别：解释器 `_builtin_type` / `is_type` 与 AOT 的 `runtime_type` /
+  `runtime_is_type` 都通过 `__coroutine__` 标记识别 coroutine，因此
+  `type(c)`、`c is coroutine`、`match case coroutine` 两端一致。
+- 解释器异常表：此前函数/方法体的异常表只挂在顶层 VM，函数内的
+  `try/except` 捕获不到异常。现在编译器把异常表以 `exception_table` IR 指令嵌进
+  函数代码开头；async 的 `__await__` 同样附带（表内 pc 偏移已按前缀长度修正）。
+  AOT 仍使用 setjmp，不需要这条指令。VM 遇到该指令时切换到该函数的异常表。
+- 限制：没有事件循环/并发调度（无 gather / sleep / 任务）；不支持 async
+  generator、async 泛型、`public async` 的 C ABI 导出；类方法上的 `@` 装饰
+  仍不支持；async 只支持多行 `def` 形式（不能写成单行函数，也不能用 `@`
+  装饰）。详见 `语法库.txt` 的 async 约束。
 
 ### struct / dll_import
 

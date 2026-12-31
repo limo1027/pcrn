@@ -1,0 +1,147 @@
+# ============================================================
+# test22：async / await（惰性 coroutine + 同步驱动）
+#   调用 async 函数只创建 coroutine，不执行函数体；
+#   await 才驱动它执行并返回结果。解释器与 AOT 行为必须一致。
+# ============================================================
+from unittest import check, finish
+
+log <- ""
+
+async def double_it(int x) -> int:
+    global.log <- global.log + "D"
+    return x * 2
+end
+
+c <- double_it(21)
+check("async call returns coroutine", type(c) == "coroutine" and c is coroutine)
+check("coroutine str", str(c) == "<coroutine>")
+check("async call is lazy", log == "")
+check("await drives coroutine", (await c) == 42)
+check("await runs body once", log == "D")
+
+reuse_ok <- False
+try:
+    again <- await c
+except RuntimeError:
+    reuse_ok <- True
+end
+check("coroutine is single-use", reuse_ok)
+
+async def inc(int x) -> int:
+    return x + 1
+end
+
+async def quad(int x) -> int:
+    a <- await inc(x)
+    b <- await inc(a)
+    return b * 2
+end
+
+check("nested await", (await quad(3)) == 10)
+check("await inside expression", (await inc(1)) + (await inc(2)) == 5)
+
+async def fact(int n) -> int:
+    if n <= 1:
+        return 1
+    end
+    return n * (await fact(n - 1))
+end
+
+check("recursive await", (await fact(5)) == 120)
+
+async def with_default(int a, int b = 10) -> int:
+    return a + b
+end
+
+check("async default argument",
+      (await with_default(1)) == 11 and (await with_default(1, 2)) == 3)
+
+async def total(*args) -> int:
+    return sum(args)
+end
+
+check("async varargs", (await total(1, 2, 3, 4)) == 10)
+
+class Accumulator:
+    def __init__(start):
+        self.total <- start
+    end
+
+    async def add(int x) -> int:
+        self.total <- self.total + x
+        return self.total
+    end
+
+    async def add_twice(int x) -> int:
+        await self.add(x)
+        return await self.add(x)
+    end
+end
+
+acc <- Accumulator(10)
+check("async method", (await acc.add(5)) == 15)
+check("async method awaits self", (await acc.add_twice(5)) == 25)
+check("async method keeps state", acc.total == 25)
+
+class Awaitable:
+    def __init__(v):
+        self.v <- v
+    end
+
+    def __await__() -> int:
+        return self.v * 3
+    end
+end
+
+check("custom awaitable", (await Awaitable(7)) == 21)
+
+async def will_fail() -> int:
+    raise ValueError("async boom")
+end
+
+fail_type <- ""
+fail_msg <- ""
+try:
+    bad <- await will_fail()
+except ValueError as e:
+    fail_type <- type(e)
+    fail_msg <- str(e)
+end
+check("exception propagates through await",
+      fail_type == "ValueError" and fail_msg == "ValueError: async boom")
+
+async def catch_inside() -> str:
+    try:
+        y <- await will_fail()
+        return "no"
+    except ValueError:
+        return "caught"
+    end
+end
+
+check("await inside try in async", (await catch_inside()) == "caught")
+
+async def noop():
+    z <- 1
+end
+
+r <- await noop()
+check("await none result", r == none and type(r) == "none")
+
+async def mark():
+    global.log <- global.log + "M"
+end
+
+await mark()
+check("await as statement", log == "DM")
+
+matched <- 0
+match c:
+    case coroutine:
+        matched <- 1
+    case _:
+        matched <- 2
+end
+check("match coroutine", matched == 1 and not (5 is coroutine))
+
+finish()

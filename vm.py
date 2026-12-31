@@ -267,6 +267,14 @@ class VM:
         kind = op[0]
         if kind in ('method_func', 'try', 'except', 'finally'):
             return
+        if kind == 'exception_table':
+            # 函数体异常表随代码一起传递（普通函数/async 方法）。
+            self.exception_table = op[1]
+            for entry in self.exception_table:
+                if 'handler_pc' not in entry:
+                    entry['handler_pc'] = self.labels.get(
+                        entry.get('handler_label'))
+            return
         if kind == 'pos':
             # 运行时错误定位：记下当前语句/调用的行列号
             _, self.cur_line, self.cur_col = op

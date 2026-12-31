@@ -17170,7 +17170,7 @@ LBB158_44:
     lea rdx, [rip + Lstr_0106]
     call my_strcmp
     cmp eax, 0
-    jne LBB158_48
+    jne Lcoroutine_istype_check
     mov rax, qword ptr [rsp + 56]
     cmp qword ptr [rax], 11
     jne LBB158_47
@@ -17185,6 +17185,28 @@ LBB158_44:
     movzx eax, al
     mov dword ptr [rsp + 44], eax
 LBB158_47:
+    jmp LBB158_72
+Lcoroutine_istype_check:
+    mov rcx, qword ptr [rsp + 64]
+    lea rdx, [rip + Lcoroutine_name]
+    call my_strcmp
+    cmp eax, 0
+    jne LBB158_48
+    mov rax, qword ptr [rsp + 56]
+    cmp qword ptr [rax], 11
+    jne Lcoroutine_istype_done
+    mov rax, qword ptr [rsp + 56]
+    mov rax, qword ptr [rax + 8]
+    mov rcx, qword ptr [rax]
+    lea rdx, [rip + Lcoroutine_marker]
+    call find_method
+    cmp rax, 0
+    setne al
+    and al, 1
+    movzx eax, al
+    mov dword ptr [rsp + 44], eax
+    jmp Lcoroutine_istype_done
+Lcoroutine_istype_done:
     jmp LBB158_72
 LBB158_48:
     mov rcx, qword ptr [rsp + 64]
@@ -22247,8 +22269,17 @@ LBB151_28:
     lea rdx, [rip + Lstr_0186]
     call find_method
     cmp rax, 0
-    je LBB151_30
+    je Lcoroutine_check
     lea rax, [rip + Lstr_0106]
+    mov qword ptr [rsp + 40], rax
+    jmp LBB151_31
+Lcoroutine_check:
+    mov rcx, qword ptr [rsp + 64]
+    lea rdx, [rip + Lcoroutine_marker]
+    call find_method
+    cmp rax, 0
+    je LBB151_30
+    lea rax, [rip + Lcoroutine_name]
     mov qword ptr [rsp + 40], rax
     jmp LBB151_31
 LBB151_30:
@@ -27285,5 +27316,9 @@ PUBLIC value_pool_count
 ALIGN 4
 value_pool_count:
 db 4 dup (?)
+
+.data
+Lcoroutine_marker db 95,95,99,111,114,111,117,116,105,110,101,95,95,0
+Lcoroutine_name db 99,111,114,111,117,116,105,110,101,0
 
 END

@@ -12,7 +12,7 @@ from class_and_vars import (
     # 表达式
     Binary, Unary, Call, Literal, WStr, TupleExpr, ListExpr, DictExpr,
     RangeExpr, IfExpr, Attribute, Subscript, IsCheck, AddressOf,
-    Variable, Starred, CodeLiteral, YieldExpr,
+    Variable, Starred, CodeLiteral, YieldExpr, AwaitExpr,
     # 值
     NULL, UNKNOWN, BUILTIN_TYPES
 )
@@ -183,6 +183,9 @@ class Parser:
                 return self.parse_while()
             if kw == 'def':
                 return self.parse_function()
+            if kw == 'async':
+                self.advance()
+                return self.parse_function(is_async=True)
             if kw == 'class':
                 return self.parse_class()
             if kw == 'struct':
@@ -522,10 +525,12 @@ class Parser:
             self.pos = saved
             return None
 
-    def parse_function(self):
+    def parse_function(self, is_async=False):
         start = self.current()
         self.expect('KEYWORD', 'def')
         type_param, type_whitelist = self._parse_type_param_prefix()
+        if is_async and type_param is not None:
+            self.error("async generic functions are not supported", start)
         name = self.expect('IDENTIFIER')
         self.expect('SYMBOL', '(')
 
@@ -640,6 +645,7 @@ class Parser:
             varargs_index=varargs_index,
             type_param=type_param,
             type_whitelist=type_whitelist,
+            is_async=is_async,
             line=start.line,
             col=start.col,
         )
@@ -1304,6 +1310,10 @@ class Parser:
 
     def parse_unary_expr(self):
         tok = self.current()
+        if tok and tok.type == 'KEYWORD' and tok.value == 'await':
+            op = self.advance()
+            right = self.parse_unary_expr()
+            return AwaitExpr(right, line=op.line, col=op.col)
         if tok and tok.type == 'SYMBOL' and tok.value == '&':
             op = self.advance()
             right = self.parse_unary_expr()

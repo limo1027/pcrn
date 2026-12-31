@@ -23,7 +23,7 @@ from class_and_vars import (
     # 表达式
     Binary, Unary, Call, Literal, WStr, TupleExpr, ListExpr, DictExpr,
     RangeExpr, IfExpr, Attribute, Subscript, IsCheck, AddressOf,
-    Variable, Starred, CodeLiteral, YieldExpr,
+    Variable, Starred, CodeLiteral, YieldExpr, AwaitExpr,
     # 值
     NULL, UNKNOWN, BUILTIN_TYPES, contains_yield,
 
@@ -53,7 +53,7 @@ NUMERIC_TYPES = {'int', 'i64', 'i32', 'float', 'double', 'bi'}
 SCALAR_TYPES = {'int', 'i64', 'i32', 'float', 'double', 'bi', 'str', 'bool',
                 'none', 'null', 'unknown', 'code', 'function', 'list',
                 'dict', 'tuple', 'cstr', 'ptr', 'buffer', 'wstr',
-                'generator'}
+                'generator', 'coroutine'}
 
 
 class Checker:
@@ -72,6 +72,8 @@ class Checker:
         self.class_body_depth = 0
         # 当前函数是否是生成器（嵌套函数各有自己的栈顶）
         self.generator_stack = []
+        # 当前函数是否是 async（嵌套函数各有自己的栈顶）
+        self.async_stack = []
         self.labels = set()
         self.warnings = []
         # using 栈: 每层块一个 frame(list of desc)
@@ -667,6 +669,7 @@ class Checker:
 
     def _register_signature(self, stmt):
         is_gen = contains_yield(stmt.body)
+        is_async = bool(getattr(stmt, 'is_async', False))
         sig = {
             'param_types': [p.get('type') for p in stmt.params],
             'param_names': [p['name'] for p in stmt.params],
@@ -675,8 +678,10 @@ class Checker:
             'param_defaults': [p.get('default') is not None
                                for p in stmt.params],
             # 生成器函数调用返回生成器实例（而不是函数体返回值）
-            'return_type': 'generator' if is_gen else stmt.return_type,
+            'return_type': ('generator' if is_gen else
+                            ('coroutine' if is_async else stmt.return_type)),
             'is_generator': is_gen,
+            'is_async': is_async,
             'varargs_type': getattr(stmt, 'varargs_type', None),
             'kwargs_type': getattr(stmt, 'kwargs_type', None),
             'varargs_index': getattr(stmt, 'varargs_index', None),
@@ -912,6 +917,16 @@ class Checker:
                 line=stmt.line, col=stmt.col)
         self._register_signature(stmt)
         is_gen = contains_yield(stmt.body)
+        is_async = bool(getattr(stmt, 'is_async', False))
+        if is_async and is_gen:
+            raise CheckError(
+                f"Async function '{stmt.name}' cannot contain yield "
+                "(async generators are not supported)",
+                line=stmt.line, col=stmt.col)
+        if is_async and stmt.visibility == 'public':
+            raise CheckError(
+                "async functions cannot be exported as C ABI functions",
+                line=stmt.line, col=stmt.col)
         if is_gen and stmt.return_type not in (None, 'generator'):
             raise CheckError(
                 f"Generator function '{stmt.name}' has return type generator and "
@@ -936,12 +951,14 @@ class Checker:
         self.current_return_type = None if is_gen else stmt.return_type
         self.in_function += 1
         self.generator_stack.append(is_gen)
+        self.async_stack.append(is_async)
         old_class_body = self.class_body_depth
         self.class_body_depth = 0
         try:
             self._check_function_block(stmt.body)
         finally:
             self.class_body_depth = old_class_body
+            self.async_stack.pop()
             self.generator_stack.pop()
             self.in_function -= 1
             self.current_return_type = old_return
@@ -1027,6 +1044,12 @@ class Checker:
             return
         self._register_signature(method_stmt)
         is_gen = contains_yield(method_stmt.body)
+        is_async = bool(getattr(method_stmt, 'is_async', False))
+        if is_async and is_gen:
+            raise CheckError(
+                f"Async method '{method_stmt.name}' cannot contain yield "
+                "(async generators are not supported)",
+                line=method_stmt.line, col=method_stmt.col)
         if is_gen and method_stmt.return_type not in (None, 'generator'):
             raise CheckError(
                 f"Generator function '{method_stmt.name}' has return type generator and "
@@ -1058,12 +1081,14 @@ class Checker:
         self.current_return_type = None if is_gen else method_stmt.return_type
         self.in_function += 1
         self.generator_stack.append(is_gen)
+        self.async_stack.append(is_async)
         old_class_body = self.class_body_depth
         self.class_body_depth = 0
         try:
             self._check_function_block(method_stmt.body)
         finally:
             self.class_body_depth = old_class_body
+            self.async_stack.pop()
             self.generator_stack.pop()
             self.in_function -= 1
             self.current_return_type = old_return
@@ -1211,6 +1236,22 @@ class Checker:
             if expr.value is not None:
                 self.check_expr(expr.value)
             return 'none'
+
+        if isinstance(expr, AwaitExpr):
+            in_async = bool(self.async_stack and self.async_stack[-1])
+            top_level = self.in_function == 0 and self.class_body_depth == 0
+            if not in_async and not top_level:
+                raise CheckError(
+                    "await can only be used inside an async function "
+                    "or at top level",
+                    line=expr.line, col=expr.col)
+            t = self.check_expr(expr.value)
+            if t in ('coroutine', 'any', 'unknown', None) \
+                    or t in self.known_classes:
+                return 'any'
+            raise CheckError(
+                f"await requires a coroutine, got '{t}'",
+                line=expr.line, col=expr.col)
 
         if isinstance(expr, ExternalExec):
             return self.check_external_exec(expr)

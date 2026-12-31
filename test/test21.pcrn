@@ -1,0 +1,96 @@
+# ============================================================
+# test21：AOT 原生标量函数特化（i32/i64/float/double/bool）
+#   解释器走通用实现；AOT 直接调用应走 func_*__<type> 原生版本。
+#   两条路径的输出/结果必须一致。
+# ============================================================
+from unittest import check, finish
+
+def add32(i32 a, i32 b) -> i32:
+    return a + b
+end
+
+def sub32(i32 a, i32 b) -> i32:
+    return a - b
+end
+
+def cmp32(i32 a, i32 b) -> bool:
+    return a < b
+end
+
+def fmaf(float a, float b, float c) -> float:
+    return a * b + c
+end
+
+def is_pos(float x) -> bool:
+    return x > 0.0
+end
+
+def poly(double x, double y) -> double:
+    return x * x + y * y
+end
+
+def both(bool a, bool b) -> bool:
+    return a and not b
+end
+
+def cmp64(i64 a, i64 b) -> bool:
+    return a < b
+end
+
+def loop32(i32 n) -> i32:
+    s <- 0
+    while true:
+        if n <= 0:
+            break
+        end
+        s <- s + n
+        n <- n - 1
+        if n == 2:
+            continue
+        end
+    end
+    return s
+end
+
+def fact32(i32 n) -> i32:
+    if n <= 1:
+        return 1
+    end
+    return n * fact32(n - 1)
+end
+
+def maxf(float a, float b) -> float:
+    if a > b:
+        return a
+    else:
+        return b
+    end
+end
+
+def divf(float a, float b) -> float:
+    return a / b
+end
+
+check("i32 add wraps at 32 bit", add32(2147483647, 1) == -2147483648)
+check("i32 subtract", sub32(-2147483648, 1) == 2147483647)
+check("i32 signed compare", cmp32(-2, 1) and not cmp32(3, 1))
+check("float arithmetic and conversion", fmaf(1.5, 2.0, 0.25) == 3.25 and fmaf(1, 2, 0) == 2.0)
+check("float compare returns bool", is_pos(1.0) and not is_pos(-1.0))
+check("double arithmetic", poly(3.0\d, 4.0\d) == 25.0\d)
+check("bool logic", both(true, false) and not both(true, true))
+check("i64 to bool specialization", cmp64(-5, 2) and not cmp64(7, 2))
+check("i32 while/break/continue", loop32(5) == 15)
+check("i32 recursion", fact32(5) == 120)
+check("float branch", maxf(1.5, 2.5) == 2.5)
+div_ok <- False
+try:
+    z <- divf(1.0, 0.0)
+except ZeroDivisionError:
+    div_ok <- True
+end
+check("float division by zero", div_ok and divf(1.0, 4.0) == 0.25)
+
+f <- add32
+check("function value falls back to boxed ABI", f(4, 5) == 9)
+
+finish()

@@ -213,6 +213,8 @@ class Interpreter:
             # 编译器把生成器降级成内部类（带 __generator__ 标记方法）
             if obj.cls.find_method('__generator__') is not None:
                 return 'generator'
+            if obj.cls.find_method('__coroutine__') is not None:
+                return 'coroutine'
             return obj.cls.name
         if isinstance(obj, PcrnClass):
             return 'class'
@@ -753,6 +755,10 @@ class Interpreter:
         if name == 'generator':
             if isinstance(value, PcrnInstance):
                 return value.cls.find_method('__generator__') is not None
+            return False
+        if name == 'coroutine':
+            if isinstance(value, PcrnInstance):
+                return value.cls.find_method('__coroutine__') is not None
             return False
         if isinstance(value, PcrnStruct):
             return value.type_name == name

@@ -17,14 +17,14 @@ BUILTIN_TYPES = {
     'int', 'i64', 'i32', 'str', 'float', 'double', 'bool', 'boolean',
     'list', 'dict', 'set', 'tuple', 'bytes', 'code', 'function',
     'any', 'none', 'null', 'unknown', 'bi', 'cstr', 'ptr', 'buffer',
-    'wstr', 'generator',
+    'wstr', 'generator', 'coroutine',
 }
 
 # 可以在 match 中作为类型模式使用的内置类型
 MATCH_TYPE_NAMES = {
     'int', 'i64', 'i32', 'bi', 'str', 'float', 'double', 'bool', 'list', 'dict',
     'tuple', 'code', 'function', 'any', 'none', 'cstr', 'ptr', 'buffer',
-    'wstr', 'generator',
+    'wstr', 'generator', 'coroutine',
 }
 
 # C ABI 可用的类型（DLL 导出 / dll_import 签名）
@@ -67,6 +67,7 @@ KEYWORDS = {
     'const', 'True', 'False', 'true', 'false', 'None', 'null', 'none',
     'unknown', 'is',
     'any', 'in', 'out', 'struct', 'dll_import', 'yield',
+    'async', 'await',
     'and', 'or', 'not', }
 
 OPERATORS = [
@@ -131,6 +132,13 @@ class YieldExpr(Expr):
     调用方 send 的值（目前没有 send，所以是 none）。
     """
     value: Optional[Expr] = None
+    line: int = 0
+    col: int = 0
+
+@dataclass
+class AwaitExpr(Expr):
+    """`await expr`：驱动一个 coroutine / 可等待对象并返回其结果。"""
+    value: Expr
     line: int = 0
     col: int = 0
 
@@ -353,6 +361,7 @@ class FuncDefStmt(Stmt):
     # 而是放进程序 Program.generic_templates。
     type_param: Optional[str] = None
     type_whitelist: List[str] = field(default_factory=list)
+    is_async: bool = False
     line: int = 0
     col: int = 0
 

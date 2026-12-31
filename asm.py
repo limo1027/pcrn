@@ -31,6 +31,8 @@ class AsmGenerator:
         self.label_counter = 0
         self.func_labels = {}
         self.int_funcs = set()
+        # 函数名 -> (参数类型, 返回类型)，i32/float/double/bool 原生特化
+        self.native_funcs = {}
         self.result_off = 0
         self.args_off = 0
         self.argc_off = 0
@@ -117,7 +119,7 @@ class AsmGenerator:
         func_ops = []
         main_ops = []
         for op in self.ir:
-            if op[0] in ('func', 'func_int', 'method_func'):
+            if op[0] in ('func', 'func_int', 'func_native', 'method_func'):
                 func_ops.append(op)
                 main_ops.append(op)
             else:
@@ -143,6 +145,8 @@ class AsmGenerator:
         for op in func_ops + nested_ops:
             if op[0] == 'func_int':
                 self.int_funcs.add(op[1])
+            elif op[0] == 'func_native':
+                self.native_funcs[op[1]] = (op[2], op[3])
             elif op[0] == 'func':
                 params = op[3]
                 needs_bind = bool(op[7]) or any(
@@ -210,6 +214,8 @@ class AsmGenerator:
                     op[1], op[2])
             elif op[0] == 'func_int':
                 self.func_labels[op[1]] = f"func_{op[1]}__int"
+            elif op[0] == 'func_native':
+                self.func_labels[op[1]] = f"func_{op[1]}__{op[2]}"
             else:
                 self.func_labels[op[1]] = f"func_{op[1]}"
 
@@ -273,6 +279,8 @@ class AsmGenerator:
                 self.gen_method_function(op)
             elif op[0] == 'func_int':
                 self.gen_int_function(op)
+            elif op[0] == 'func_native':
+                self.gen_native_function(op)
             else:
                 self.gen_function(op)
 
@@ -678,6 +686,397 @@ class AsmGenerator:
             self.gen_pos(op)
         elif kind == 'halt':
             self.emit("    xor eax, eax\n    leave\n    ret")
+
+    # ---------- i32 / float / double / bool 原生特化 ----------
+
+    def gen_native_function(self, func_op):
+        _, name, mode, ret_type, sub_code, params, _declared = func_op
+        func_label = f"func_{name}__{mode}"
+        old = (self.temp_counter, self.temp_offset, self.local_vars,
+               self.in_function, self.temp_var_name)
+        self.temp_counter = 0
+        self.temp_offset = {}
+        self.local_vars = {}
+        self.in_function = True
+        self.temp_var_name = {}
+        self.emit(f"; ---------- 函数 {name}（{mode} 特化） ----------")
+        self.emit(f"{func_label} PROC")
+        self.emit("    push rbp\n    mov rbp, rsp")
+        frame_pos = len(self.lines)
+        self.emit("    sub rsp, 0")
+        regs64 = ['rcx', 'rdx', 'r8', 'r9']
+        regs32 = ['ecx', 'edx', 'r8d', 'r9d']
+        for i, p in enumerate(params):
+            slot = self.alloc_local(p['name'])
+            if mode in ('float', 'double'):
+                self.emit(
+                    f"    movsd qword ptr [rbp{slot}], xmm{i}")
+            elif mode == 'i32':
+                self.emit(f"    movsxd rax, {regs32[i]}")
+                self.emit(f"    mov qword ptr [rbp{slot}], rax")
+            elif mode == 'bool':
+                self.emit(f"    mov eax, {regs32[i]}")
+                self.emit("    and eax, 1")
+                self.emit(f"    mov qword ptr [rbp{slot}], rax")
+            else:
+                self.emit(
+                    f"    mov qword ptr [rbp{slot}], {regs64[i]}")
+        for op in sub_code:
+            if op[0] == 'native_store_var':
+                self.alloc_local(op[2])
+        for op in sub_code:
+            self.gen_native_op(op, mode, ret_type)
+        self.emit("    " + (
+            "xorps xmm0, xmm0" if ret_type in ('float', 'double')
+            else "xor eax, eax"))
+        self.emit("    leave\n    ret")
+        frame_size = ((self.temp_counter * 8 + 15) // 16) * 16
+        self.lines[frame_pos] = f"    sub rsp, {frame_size}"
+        self.emit(f"{func_label} ENDP\n")
+        self.temp_counter, self.temp_offset, self.local_vars, \
+            self.in_function, self.temp_var_name = old
+
+    def native_load_gp(self, operand, dst, mode):
+        """把原生整数/布尔值装入通用寄存器；imm 按目标类型规整。"""
+        kind, val = operand
+        if kind == 'imm':
+            if isinstance(val, bool):
+                val = int(val)
+            elif isinstance(val, Decimal):
+                val = int(val)
+            elif isinstance(val, float):
+                val = int(val)
+            if mode == 'i32':
+                iv = int(val) & 0xFFFFFFFF
+                if iv >= 0x80000000:
+                    iv -= 0x100000000
+                val = iv
+            elif mode == 'bool':
+                if isinstance(operand[1], bool):
+                    val = int(operand[1])
+            self.emit(f"    mov {dst}, {val}")
+            return
+        if kind == 'reg':
+            slot = self.local_vars.get(val)
+            if slot is not None:
+                self.emit(f"    mov {dst}, qword ptr [rbp{slot}]")
+                return
+            label = self.get_string_label(val)
+            # get_var 可能破坏 volatile 寄存器；保留已装入的调用参数。
+            self.emit("    push rax\n    push rcx\n    push rdx")
+            self.emit("    push r8\n    push r9\n    push r11")
+            self.emit(f"    lea rcx, [{label}]\n    call get_var")
+            self.emit("    mov r10, qword ptr [rax + 8]")
+            self.emit("    pop r11\n    pop r9\n    pop r8")
+            self.emit("    pop rdx\n    pop rcx\n    pop rax")
+            self.emit(f"    mov {dst}, r10")
+            return
+        if kind == 'tmp':
+            slot = self.alloc_temp(val)
+            self.emit(f"    mov {dst}, qword ptr [rbp{slot}]")
+            return
+        raise NotImplementedError(f"native operand {operand}")
+
+    def native_load_float(self, operand, xmm, mode):
+        """把 float/double 原生值（内存里存 64 位 double 位型）装入 XMM。"""
+        kind, val = operand
+        if kind == 'imm':
+            label = self.get_float_label(float(val))
+            self.emit(f"    movsd {xmm}, qword ptr [{label}]")
+            return
+        if kind == 'tmp':
+            slot = self.alloc_temp(val)
+            self.emit(f"    movsd {xmm}, qword ptr [rbp{slot}]")
+            return
+        if kind == 'reg':
+            slot = self.local_vars.get(val)
+            if slot is not None:
+                self.emit(f"    movsd {xmm}, qword ptr [rbp{slot}]")
+                return
+            label = self.get_string_label(val)
+            # 全局回退会调用 get_var：保留已装入的 XMM0..5 与 GP 参数。
+            self.emit("    sub rsp, 48")
+            for i in range(6):
+                self.emit(f"    movsd qword ptr [rsp + {8 * i}], xmm{i}")
+            self.emit("    push rax\n    push rcx\n    push rdx")
+            self.emit("    push r8\n    push r9\n    push r11")
+            self.emit(f"    lea rcx, [{label}]\n    call get_var")
+            self.emit("    mov r10, qword ptr [rax + 8]")
+            self.emit("    pop r11\n    pop r9\n    pop r8")
+            self.emit("    pop rdx\n    pop rcx\n    pop rax")
+            for i in range(6):
+                self.emit(f"    movsd xmm{i}, qword ptr [rsp + {8 * i}]")
+            self.emit("    add rsp, 48")
+            self.emit(f"    movq {xmm}, r10")
+            return
+        raise NotImplementedError(f"native float operand {operand}")
+
+    def native_store_int(self, dest, src_reg):
+        slot = self.alloc_temp(dest)
+        self.emit(f"    mov qword ptr [rbp{slot}], {src_reg}")
+
+    def native_store_xmm(self, dest, xmm):
+        slot = self.alloc_temp(dest)
+        self.emit(f"    movsd qword ptr [rbp{slot}], {xmm}")
+
+    def native_truth_to_rax(self, operand, cat, mode):
+        """把任意原生表达式求成 0/1 truthy 值放在 rax。"""
+        if cat == 'bool' or mode not in ('float', 'double'):
+            self.native_load_gp(
+                operand, 'rax', 'bool' if cat == 'bool' else mode)
+            self.emit("    test rax, rax\n    setne al\n    movzx rax, al")
+            return
+        self.native_load_float(operand, 'xmm0', mode)
+        self.emit("    xorps xmm1, xmm1")
+        self.emit("    ucomisd xmm0, xmm1")
+        self.emit("    setne al\n    setp dl\n    or al, dl\n    movzx rax, al")
+
+    def gen_native_bin(self, op, mode):
+        _, _m, subop, dest, lt, rt, lc, rc = op
+        if mode in ('i32', 'i64'):
+            self.native_load_gp(lt, 'rax', mode)
+            self.native_load_gp(rt, 'rcx', mode)
+            if subop in ('+', '-', '*'):
+                if mode == 'i32':
+                    inst = {'+': 'add', '-': 'sub', '*': 'imul'}[subop]
+                    self.emit(f"    {inst} eax, ecx")
+                    self.emit("    movsxd rax, eax")
+                else:
+                    inst = {'+': 'add', '-': 'sub', '*': 'imul'}[subop]
+                    self.emit(f"    {inst} rax, rcx")
+                self.native_store_int(dest, 'rax')
+                return
+            if subop in ('<', '>', '<=', '>=', '==', '!='):
+                self.emit("    cmp eax, ecx" if mode == 'i32'
+                          else "    cmp rax, rcx")
+                cond = {'<': 'setl', '>': 'setg', '<=': 'setle',
+                        '>=': 'setge', '==': 'sete',
+                        '!=': 'setne'}[subop]
+                self.emit(f"    {cond} al\n    movzx rax, al")
+                self.native_store_int(dest, 'rax')
+                return
+            if subop in ('and', 'or'):
+                self.emit("    test rax, rax\n    setne al\n    movzx rax, al")
+                self.emit("    test rcx, rcx\n    setne cl\n    movzx rcx, cl")
+                self.emit(f"    {'and' if subop == 'and' else 'or'} rax, rcx")
+                self.native_store_int(dest, 'rax')
+                return
+        if mode in ('float', 'double'):
+            if subop in ('+', '-', '*', '/'):
+                self.native_load_float(lt, 'xmm0', mode)
+                self.native_load_float(rt, 'xmm1', mode)
+                inst = {'+': 'addsd', '-': 'subsd', '*': 'mulsd',
+                        '/': 'divsd'}[subop]
+                if subop == '/':
+                    ok = self.new_label("native_div_ok")
+                    msg = self.get_string_label(
+                        "ZeroDivisionError: division by zero")
+                    self.emit("    xorps xmm2, xmm2")
+                    self.emit("    ucomisd xmm1, xmm2")
+                    self.emit(f"    jp {ok}\n    jne {ok}")
+                    self.emit(f"    lea rcx, [{msg}]")
+                    self.emit("    call runtime_raise_error")
+                    self.emit(f"{ok}:")
+                self.emit(f"    {inst} xmm0, xmm1")
+                self.native_store_xmm(dest, 'xmm0')
+                return
+            if subop in ('<', '>', '<=', '>=', '==', '!='):
+                self.native_load_float(lt, 'xmm0', mode)
+                self.native_load_float(rt, 'xmm1', mode)
+                self.emit("    ucomisd xmm0, xmm1")
+                if subop == '==':
+                    self.emit("    sete al\n    setnp dl\n    and al, dl")
+                elif subop == '!=':
+                    self.emit("    setne al\n    setp dl\n    or al, dl")
+                elif subop == '<':
+                    self.emit("    setb al\n    setnp dl\n    and al, dl")
+                elif subop == '<=':
+                    self.emit("    setbe al\n    setnp dl\n    and al, dl")
+                elif subop == '>':
+                    self.emit("    seta al")
+                else:
+                    self.emit("    setae al")
+                self.emit("    movzx rax, al")
+                self.native_store_int(dest, 'rax')
+                return
+            if subop in ('and', 'or'):
+                self.native_truth_to_rax(lt, lc, mode)
+                self.emit("    mov rcx, rax")
+                self.native_truth_to_rax(rt, rc, mode)
+                self.emit(f"    {'and' if subop == 'and' else 'or'} rax, rcx")
+                self.native_store_int(dest, 'rax')
+                return
+        if mode == 'bool':
+            self.native_load_gp(lt, 'rax', 'bool' if lc == 'bool' else mode)
+            self.native_load_gp(rt, 'rcx', 'bool' if rc == 'bool' else mode)
+            if subop in ('<', '>', '<=', '>=', '==', '!='):
+                self.emit("    cmp rax, rcx")
+                cond = {'<': 'setl', '>': 'setg', '<=': 'setle',
+                        '>=': 'setge', '==': 'sete',
+                        '!=': 'setne'}[subop]
+                self.emit(f"    {cond} al\n    movzx rax, al")
+                self.native_store_int(dest, 'rax')
+                return
+            if subop in ('and', 'or'):
+                self.emit("    test rax, rax\n    setne al\n    movzx rax, al")
+                self.emit("    test rcx, rcx\n    setne cl\n    movzx rcx, cl")
+                self.emit(f"    {'and' if subop == 'and' else 'or'} rax, rcx")
+                self.native_store_int(dest, 'rax')
+                return
+        raise NotImplementedError(f"native binop {mode} {subop}")
+
+    def gen_native_un(self, op, mode):
+        _, _m, subop, dest, src, scat = op
+        if subop == '-':
+            if mode in ('float', 'double'):
+                self.native_load_float(src, 'xmm0', mode)
+                self.emit("    mov rax, 0x8000000000000000")
+                self.emit("    movq xmm1, rax\n    xorps xmm0, xmm1")
+                self.native_store_xmm(dest, 'xmm0')
+                return
+            self.native_load_gp(src, 'rax', mode)
+            if mode == 'i32':
+                self.emit("    neg eax\n    movsxd rax, eax")
+            else:
+                self.emit("    neg rax")
+            self.native_store_int(dest, 'rax')
+            return
+        if subop in ('not', '!'):
+            self.native_truth_to_rax(src, scat, mode)
+            self.emit("    xor eax, 1")
+            self.native_store_int(dest, 'rax')
+            return
+        raise NotImplementedError(f"native unary {mode} {subop}")
+
+    def gen_native_op(self, op, mode, ret_type):
+        kind = op[0]
+        if kind == 'native_bin':
+            self.gen_native_bin(op, mode)
+        elif kind == 'native_un':
+            self.gen_native_un(op, mode)
+        elif kind == 'native_jz':
+            _, m, ccat, src, label = op
+            self.native_truth_to_rax(src, ccat, m)
+            self.emit(f"    test rax, rax\n    jz {label}")
+        elif kind == 'native_store_var':
+            _, m, name, src = op
+            slot = self.local_vars.get(name)
+            if slot is None:
+                raise NotImplementedError(f"native global store {name}")
+            if m in ('float', 'double'):
+                self.native_load_float(src, 'xmm0', m)
+                self.emit(f"    movsd qword ptr [rbp{slot}], xmm0")
+            else:
+                self.native_load_gp(src, 'rax', m)
+                if m == 'bool':
+                    self.emit("    and eax, 1")
+                self.emit(f"    mov qword ptr [rbp{slot}], rax")
+        elif kind == 'native_assign':
+            _, m, dest, src, scat = op
+            if m in ('float', 'double') and scat == 'num':
+                self.native_load_float(src, 'xmm0', m)
+                self.native_store_xmm(dest, 'xmm0')
+            else:
+                self.native_load_gp(
+                    src, 'rax', 'bool' if scat == 'bool' else m)
+                self.native_store_int(dest, 'rax')
+        elif kind == 'native_ret':
+            _, rtype, src = op
+            if rtype in ('float', 'double'):
+                self.native_load_float(src, 'xmm0', rtype)
+            elif rtype == 'bool':
+                self.native_load_gp(src, 'rax', 'bool')
+                self.emit("    and eax, 1")
+            elif rtype == 'i32':
+                self.native_load_gp(src, 'rax', 'i32')
+                self.emit("    movsxd rax, eax")
+            else:
+                self.native_load_gp(src, 'rax', rtype)
+            self.emit("    leave\n    ret")
+        elif kind == 'native_ret_default':
+            if op[1] in ('float', 'double'):
+                self.emit("    xorps xmm0, xmm0")
+            else:
+                self.emit("    xor eax, eax")
+            self.emit("    leave\n    ret")
+        elif kind == 'pos':
+            self.gen_pos(op)
+        elif kind == 'native_call':
+            _, m, rtype, dest, fname, args = op
+            label = f"func_{fname}__{m}"
+            if m in ('float', 'double'):
+                for i, a in enumerate(args):
+                    self.native_load_float(a, f'xmm{i}', m)
+                self.emit(f"    call {label}")
+                if rtype in ('float', 'double'):
+                    self.native_store_xmm(dest, 'xmm0')
+                else:
+                    if rtype == 'bool':
+                        self.emit("    and eax, 1")
+                    self.native_store_int(dest, 'rax')
+            else:
+                regs = ['rcx', 'rdx', 'r8', 'r9']
+                for i, a in enumerate(args):
+                    self.native_load_gp(a, regs[i], m)
+                self.emit(f"    call {label}")
+                if rtype == 'i32':
+                    self.emit("    movsxd rax, eax")
+                elif rtype == 'bool':
+                    self.emit("    and eax, 1")
+                self.native_store_int(dest, 'rax')
+        elif kind == 'goto':
+            self.emit(f"    jmp {op[1]}")
+        elif kind == 'label':
+            self.emit(f"{op[1]}:")
+        elif kind == 'halt':
+            if ret_type in ('float', 'double'):
+                self.emit("    xorps xmm0, xmm0")
+            else:
+                self.emit("    xor eax, eax")
+            self.emit("    leave\n    ret")
+        else:
+            raise NotImplementedError(f"native op {kind}")
+
+    def gen_native_call_from_values(self, func_name, mode, ret_type,
+                                    args, offd):
+        """通用调用点 -> 原生标量函数：转换实参并在返回时装箱。"""
+        conv_slots = []
+        label = self.get_string_label(mode)
+        for i, a in enumerate(args):
+            aoff = self.alloc_temp(a)
+            conv = self.alloc_temp(f"__native_conv_{offd}_{i}")
+            conv_slots.append(conv)
+            self.emit(
+                f"    lea rcx, [rbp{conv}]\n"
+                f"    lea rdx, [rbp{aoff}]\n"
+                f"    lea r8, [{label}]\n"
+                f"    call runtime_convert")
+        target = f"func_{func_name}__{mode}"
+        if mode in ('float', 'double'):
+            for i, conv in enumerate(conv_slots):
+                self.emit(
+                    f"    movsd xmm{i}, qword ptr [rbp{conv + 8}]")
+            self.emit(f"    call {target}")
+        else:
+            regs = ['rcx', 'rdx', 'r8', 'r9']
+            for i, conv in enumerate(conv_slots):
+                self.emit(
+                    f"    mov {regs[i]}, qword ptr [rbp{conv + 8}]")
+            self.emit(f"    call {target}")
+        if ret_type in ('float', 'double'):
+            self.emit(
+                f"    mov qword ptr [rbp{offd}], "
+                f"{1 if ret_type == 'float' else 21}\n"
+                f"    movsd qword ptr [rbp{offd + 8}], xmm0")
+        else:
+            tags = {'int': 0, 'i64': 20, 'i32': 22, 'bool': 19}
+            if ret_type == 'i32':
+                self.emit("    movsxd rax, eax")
+            elif ret_type == 'bool':
+                self.emit("    and eax, 1")
+            self.emit(
+                f"    mov qword ptr [rbp{offd}], {tags[ret_type]}\n"
+                f"    mov qword ptr [rbp{offd + 8}], rax")
 
     def gen_function(self, func_op):
         _, name, sub_code, params, varargs, kwargs, ret_type, defaults = func_op
@@ -1124,7 +1523,7 @@ class AsmGenerator:
 
     def gen_op(self, op):
         kind = op[0]
-        if kind in ('func_int', 'method_func'):
+        if kind in ('func_int', 'func_native', 'method_func'):
             return
         if kind in ('struct_def', 'dll_import', 'exports'):
             return
@@ -2063,6 +2462,13 @@ class AsmGenerator:
                     f"    mov qword ptr [rbp{offd}], 0\n"
                     f"    mov qword ptr [rbp{offd + 8}], rax")
                 return
+        if isinstance(func_name, str) and func_name in self.native_funcs \
+                and not kwargs and nargs <= 4 \
+                and func_name not in self.funcs_with_defaults:
+            mode_type, ret_type = self.native_funcs[func_name]
+            self.gen_native_call_from_values(
+                func_name, mode_type, ret_type, args, offd)
+            return
         direct_label = None
         if isinstance(func_name, str) and func_name in self.func_labels \
                 and isinstance(self.func_labels[func_name], str) and not kwargs:

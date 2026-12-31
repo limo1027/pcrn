@@ -5,11 +5,11 @@
 用法：python test/test.py
 
 覆盖：
-  1. test1.pcrn ~ test20.pcrn：AOT 编译成原生可执行文件（Windows exe /
+  1. test1.pcrn ~ test22.pcrn：AOT 编译成原生可执行文件（Windows exe /
      Linux ELF）与解释器输出逐字节一致，
      预期编译失败用例报错匹配，且不出现 uasm.py 回退；
   2. 未捕获运行时错误的行列号，以及 --release 行为；
-  3. 生成器 / 迭代协议负例；
+  3. 生成器 / 迭代协议负例与 async/await 负例；
   4. 动态库导出（ctypes 调用）与 dll_import 端到端（解释器 + AOT）：
      Windows 使用 --target dll / .dll，Linux 使用 --target so / .so。
 """
@@ -25,7 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "temp")
 DLL_DIR = os.path.join(OUT_DIR, "test_dll")
 
-TOTAL = 20
+TOTAL = 22
 IS_WINDOWS = os.name == "nt"
 AOT_TARGET = "exe" if IS_WINDOWS else "elf"
 AOT_SUFFIX = ".exe" if IS_WINDOWS else ".elf"
@@ -67,6 +67,29 @@ GENERATOR_NEGATIVE_CASES = [
     ("yield in a generic function",
      "def T[int] f(T x):\n    yield x\nend\n",
      "does not support yield"),
+]
+
+# async/await 负例：(名字, 源码, 输出里必须出现的文本)
+ASYNC_NEGATIVE_CASES = [
+    ("await in a plain function",
+     "def f() -> int:\n    return await 1\nend\n",
+     "await can only be used inside an async function"),
+    ("await a non-coroutine",
+     "def f(int x) -> int:\n    return x\nend\n"
+     "async def g() -> int:\n    return await f(1)\nend\n",
+     "await requires a coroutine"),
+    ("yield in an async function",
+     "async def g() -> int:\n    yield 1\n    return 1\nend\n",
+     "cannot contain yield"),
+    ("async generic function",
+     "async def T[int, float] f(T x) -> T:\n    return x\nend\n",
+     "async generic functions are not supported"),
+    ("public async function",
+     "public async def f() -> int:\n    return 1\nend\n",
+     "async functions cannot be exported as C ABI functions"),
+    ("await in class body",
+     "class C:\n    x <- await 1\nend\n",
+     "await can only be used inside an async function"),
 ]
 
 LIB_SOURCE = '''public def add(int a, int b) -> int:
@@ -339,6 +362,28 @@ def check_generator_negative_cases(python, failures):
             print(f"[PASS] negative case {name}")
 
 
+def check_async_negative_cases(python, failures):
+    for idx, (name, code, want) in enumerate(ASYNC_NEGATIVE_CASES, 1):
+        path = os.path.join(OUT_DIR, f"async_neg_{idx}.pcrn")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(code)
+        r = subprocess.run(
+            [python, pcrn, "run", path, "--no-cache"],
+            capture_output=True, text=True, cwd=HERE)
+        out = (r.stdout or "") + (r.stderr or "")
+        if r.returncode == 0:
+            print(f"[FAIL] async negative case {name}: expected failure, "
+                  "but it succeeded")
+            failures.append(name)
+        elif want not in out:
+            print(f"[FAIL] async negative case {name}: "
+                  f"missing {want!r} in output")
+            print(f"       got: {out.strip()[-200:]}")
+            failures.append(name)
+        else:
+            print(f"[PASS] async negative case {name}")
+
+
 # ============================================================
 # 4. DLL 导出 + dll_import
 # ============================================================
@@ -522,6 +567,7 @@ def main():
     check_crash_positions(python, failures)
     check_release_mode(python, failures)
     check_generator_negative_cases(python, failures)
+    check_async_negative_cases(python, failures)
     run_dll_tests(python, failures)
 
     print()

@@ -12,7 +12,7 @@ from class_and_vars import (
     # 表达式
     Binary, Unary, Call, Literal, WStr, TupleExpr, ListExpr, DictExpr,
     RangeExpr, IfExpr, Attribute, Subscript, IsCheck, AddressOf,
-    Variable, Starred, CodeLiteral, YieldExpr,
+    Variable, Starred, CodeLiteral, YieldExpr, AwaitExpr,
     # 值
     NULL, UNKNOWN, I64, contains_yield
 )
@@ -142,6 +142,10 @@ class Compiler:
         self.temp_type = {}
         self.int_mode = False
         self._int_func_name = None
+        # 其他标量类型的原生特化模式：'i32' / 'float' / 'double' / 'bool'
+        self.native_mode = None
+        self._native_func_name = None
+        self._native_ret_type = None
         self.last_expr_temp = None
         # using 引入的成员（栈，元素是保存对象的临时变量名）
         self.using_stack = []
@@ -270,8 +274,12 @@ class Compiler:
         """登记普通函数/重载的签名与参数元数据（供泛型重载决议用）。"""
         name = name or stmt.name
         if ret_type is None:
-            ret_type = ('generator' if contains_yield(stmt.body)
-                        else stmt.return_type)
+            if contains_yield(stmt.body):
+                ret_type = 'generator'
+            elif getattr(stmt, 'is_async', False):
+                ret_type = 'coroutine'
+            else:
+                ret_type = stmt.return_type
         self.func_names.add(name)
         self.func_sigs.setdefault(name, []).append((
             [p.get('type') for p in stmt.params], ret_type,
@@ -336,6 +344,23 @@ class Compiler:
 
     def emit_label(self, name):
         self.code.append(('label', name))
+
+    def _attach_exception_table(self, code, table, offset=0):
+        """把 VM 异常表嵌进函数代码开头（AOT 用 setjmp，不需要异常表）。
+
+        异常表里的 try_start/try_end 是相对于传入代码的 pc 位置；
+        嵌入后会多一条 exception_table 指令，因此整体后移 offset+1。
+        """
+        if self.aot_mode or not table:
+            return code
+        shifted = []
+        for entry in table:
+            e = dict(entry)
+            e['try_start'] = entry['try_start'] + offset + 1
+            e['try_end'] = entry['try_end'] + offset + 1
+            e.pop('handler_pc', None)
+            shifted.append(e)
+        return [('exception_table', shifted)] + list(code)
 
     # ---------- 入口 ----------
     def compile_program(self, program, dir_name=None):
@@ -639,6 +664,8 @@ class Compiler:
     def compile_stmt(self, stmt):
         if self.int_mode:
             return self.compile_stmt_int(stmt)
+        if self.native_mode:
+            return self.compile_stmt_native(stmt)
 
         # 运行时错误定位：每条语句（和调用/下标）前记一下位置，
         # VM 存在 self.cur_line/cur_col，AOT 走 runtime_set_pos。
@@ -775,6 +802,88 @@ class Compiler:
             self.compile_expr_int(stmt.expr)
             return
         raise NotImplementedError(f"Statement not supported in int_mode: {type(stmt).__name__}")
+
+    def compile_stmt_native(self, stmt):
+        self._emit_pos(getattr(stmt, 'line', 0), getattr(stmt, 'col', 0))
+        mode = self.native_mode
+        ret_type = self._native_ret_type
+        expected = self._native_cat(mode)
+        if isinstance(stmt, ReturnStmt):
+            if stmt.value is None:
+                self.emit('native_ret_default', ret_type)
+                return
+            src, cat = self.compile_expr_native(stmt.value)
+            if cat != self._native_cat(ret_type):
+                raise CompileError(
+                    f"native_return type mismatch in {mode} function", stmt)
+            self.emit('native_ret', ret_type, src)
+            return
+        if isinstance(stmt, DefineStmt):
+            if stmt.value is not None:
+                src, cat = self.compile_expr_native(stmt.value)
+            else:
+                zero = False if mode == 'bool' else (
+                    0.0 if mode in ('float', 'double') else 0)
+                src, cat = ('imm', zero), expected
+            if cat != expected:
+                raise CompileError(
+                    f"native store type mismatch in {mode} function", stmt)
+            self.emit('native_store_var', mode, stmt.name, src)
+            return
+        if isinstance(stmt, IfStmt):
+            end_label = self.new_label()
+            cond, ccat = self.compile_expr_native(stmt.condition)
+            next_label = self.new_label()
+            self.emit('native_jz', mode, ccat, cond, next_label)
+            for s in stmt.body:
+                self.compile_stmt_native(s)
+            self.emit('goto', end_label)
+            self.emit_label(next_label)
+            for ec, eb in stmt.elifs:
+                cond, ccat = self.compile_expr_native(ec)
+                next_label = self.new_label()
+                self.emit('native_jz', mode, ccat, cond, next_label)
+                for s in eb:
+                    self.compile_stmt_native(s)
+                self.emit('goto', end_label)
+                self.emit_label(next_label)
+            if stmt.else_body:
+                for s in stmt.else_body:
+                    self.compile_stmt_native(s)
+            self.emit_label(end_label)
+            return
+        if isinstance(stmt, WhileStmt):
+            start_label = self.new_label()
+            end_label = self.new_label()
+            self.emit_label(start_label)
+            old_break, old_continue = self.break_label, self.continue_label
+            self.break_label, self.continue_label = end_label, start_label
+            self.loop_depth += 1
+            cond, ccat = self.compile_expr_native(stmt.condition)
+            self.emit('native_jz', mode, ccat, cond, end_label)
+            for s in stmt.body:
+                self.compile_stmt_native(s)
+            self.loop_depth -= 1
+            self.break_label, self.continue_label = old_break, old_continue
+            self.emit('goto', start_label)
+            self.emit_label(end_label)
+            return
+        if isinstance(stmt, ExprStmt):
+            self.compile_expr_native(stmt.expr)
+            return
+        if isinstance(stmt, BreakStmt):
+            if self.break_label is None:
+                raise CompileError("'break' must be used inside a loop", stmt)
+            self.emit('goto', self.break_label)
+            return
+        if isinstance(stmt, ContinueStmt):
+            if self.continue_label is None:
+                raise CompileError("'continue' must be used inside a loop", stmt)
+            self.emit('goto', self.continue_label)
+            return
+        raise CompileError(
+            f"Statement not supported in {mode}_mode: {type(stmt).__name__}",
+            stmt)
 
     # ---------- 定义 ----------
 
@@ -1295,7 +1404,8 @@ class Compiler:
                 out.append(op)
         return out
 
-    def _generator_wrapper_code(self, helper_name, clean_params, is_method):
+    def _generator_wrapper_code(self, helper_name, clean_params, is_method,
+                                result_type='generator'):
         """生成调用内部生成器类的包装函数/方法体。"""
         code = []
         cls_t = self.new_temp('any')
@@ -1310,7 +1420,7 @@ class Compiler:
             arg_t = self.new_temp(p.get('type'))
             code.append(('var', arg_t, p['name']))
             args.append(arg_t)
-        res_t = self.new_temp('generator')
+        res_t = self.new_temp(result_type)
         code.append(('call', res_t, cls_t, args, {}))
         code.append(('return', res_t))
         code.append(('halt',))
@@ -1528,10 +1638,188 @@ class Compiler:
         self.emit('class', helper_name, [], helper_methods)
         return helper_name, clean_params, defaults
 
+    # ---------- async/await：惰性 coroutine + 同步驱动 ----------
+
+    def _build_async_machine(self, stmt, is_method=False, base_names=()):
+        """把 async 函数降级成内部 coroutine 类。
+
+        调用 async 函数只创建类实例并保存参数（真正执行延迟到 await）；
+        `await` 编译成对实例 `__await__()` 的普通方法调用，同步执行函数体
+        并返回结果。方法体内的嵌套 await 同样递归驱动。
+        """
+        root = self._root()
+        root.async_counter = getattr(root, 'async_counter', 0) + 1
+        helper_name = f"__pcrn_async_{stmt.name}_{root.async_counter}"
+        clean_params, defaults = self._clean_params(stmt)
+
+        sub = Compiler(parent=self)
+        captured = set()
+        self._collect_last_attrs(stmt.body, captured)
+        capture_map = {n: f"__cap_{helper_name}_{n}" for n in captured}
+        sub.last_name_map = dict(self.force_globals)
+        sub.force_globals = capture_map
+        owner_local = (f'__pcrn_owner_{root.async_counter}'
+                       if is_method else None)
+        if is_method:
+            sub.var_types['self'] = None
+            sub.bound_names.add('self')
+            sub.base_names = set(base_names)
+            for base in base_names:
+                sub.bound_names.add(base)
+        for p in stmt.params:
+            if p.get('type'):
+                sub.var_types[p['name']] = p['type']
+            sub.bound_names.add(p['name'])
+            if p['name'] in captured and self.aot_mode:
+                t = sub.new_temp(p.get('type'))
+                sub.emit('var', t, p['name'])
+                sub.emit('global_set', capture_map[p['name']], t)
+        if stmt.varargs:
+            sub.var_types[stmt.varargs] = 'list'
+            sub.bound_names.add(stmt.varargs)
+        if stmt.kwargs:
+            sub.var_types[stmt.kwargs] = 'dict'
+            sub.bound_names.add(stmt.kwargs)
+        old_break = self.break_label
+        old_continue = self.continue_label
+        self.break_label = None
+        self.continue_label = None
+        sub.compile_block(stmt.body)
+        self.break_label = old_break
+        self.continue_label = old_continue
+        sub.emit('return_none')
+        body_code = sub.code
+        if owner_local:
+            body_code = self._rename_ir_names(
+                body_code, {'self': owner_local})
+
+        local_names = {p['name'] for p in stmt.params}
+        if stmt.varargs:
+            local_names.add(stmt.varargs)
+        if stmt.kwargs:
+            local_names.add(stmt.kwargs)
+        if owner_local:
+            local_names.add(owner_local)
+        for op in body_code:
+            if not isinstance(op, tuple) or not op:
+                continue
+            if op[0] in ('store', 'store_move', 'store_share') and len(op) > 1:
+                local_names.add(op[1])
+            elif op[0] == 'free_var' and len(op) > 2:
+                local_names.add(op[2])
+
+        self_param = [{'name': 'self', 'type': None, 'default': False}]
+
+        # __await__：恢复参数/局部变量，然后直接执行原函数体。
+        await_code = []
+        self_t = self.new_temp('any')
+        await_code.append(('var', self_t, 'self'))
+        # coroutine 是一次性的：重复 await 抛 RuntimeError（和 Python 一致）。
+        done_t = self.new_temp('bool')
+        reuse_err_label = self.new_label()
+        await_code.append(('get_attr', done_t, self_t, '__done'))
+        await_code.append(('if_goto', done_t, reuse_err_label))
+        true_t = self.new_temp('bool')
+        await_code.append(('const', true_t, True))
+        await_code.append(('set_attr_share', self_t, '__done', true_t))
+        for name in sorted(local_names):
+            load_t = self.new_temp('any')
+            await_code.append(
+                ('get_attr', load_t, self_t, f'__gv_{name}'))
+            await_code.append(('store_share', name, load_t))
+        body_offset = len(await_code)
+        await_code.extend(body_code)
+        await_code.append(('halt',))
+        await_code.append(('label', reuse_err_label))
+        msg_t = self.new_temp('str')
+        await_code.append((
+            'const', msg_t,
+            'RuntimeError: cannot reuse already awaited coroutine'))
+        await_code.append(('raise', msg_t))
+        await_code.append(('halt',))
+        await_code = self._attach_exception_table(
+            await_code, sub.exception_table, offset=body_offset)
+
+        # __init__：保存调用参数（不执行函数体）。
+        value_params = []
+        if is_method:
+            value_params.append({'name': owner_local, 'type': None,
+                                 'default': False})
+        for p in clean_params:
+            if p.get('varargs'):
+                value_params.append({'name': p['name'], 'type': 'list',
+                                     'default': False})
+            elif p.get('kwargs'):
+                value_params.append({'name': p['name'], 'type': 'dict',
+                                     'default': False})
+            else:
+                value_params.append({'name': p['name'],
+                                     'type': p.get('type'),
+                                     'default': False})
+        init_params = [{'name': 'self', 'type': None, 'default': False}]
+        init_params += value_params
+        init_code = []
+        init_self = self.new_temp('any')
+        init_code.append(('var', init_self, 'self'))
+        param_names = set()
+        for p in value_params:
+            pname = p['name']
+            param_names.add(pname)
+            t = self.new_temp(p.get('type'))
+            init_code.append(('var', t, pname))
+            init_code.append(
+                ('set_attr_share', init_self, f'__gv_{pname}', t))
+        none_t = self.new_temp('none')
+        init_code.append(('const', none_t, None))
+        done_false = self.new_temp('bool')
+        init_code.append(('const', done_false, False))
+        init_code.append(('set_attr_share', init_self, '__done', done_false))
+        for name in sorted(local_names):
+            if name not in param_names:
+                init_code.append(
+                    ('set_attr_share', init_self, f'__gv_{name}', none_t))
+        init_code.append(('return_none',))
+        init_code.append(('halt',))
+
+        marker_t = self.new_temp('bool')
+        marker_code = [
+            ('const', marker_t, True), ('return', marker_t), ('halt',),
+        ]
+        str_t = self.new_temp('str')
+        str_code = [
+            ('const', str_t, '<coroutine>'), ('return', str_t), ('halt',),
+        ]
+        helper_methods = {
+            '__init__': (init_code, init_params, None, None, 'none', {}),
+            '__await__': (await_code, self_param, None, None, 'any', {}),
+            '__coroutine__': (marker_code, self_param, None, None, 'bool', {}),
+            '__str__': (str_code, self_param, None, None, 'str', {}),
+        }
+        for mname, minfo in helper_methods.items():
+            code, params, varargs, kwargs, ret, mdefs = minfo
+            self.emit('method_func', helper_name, mname, code, params,
+                      varargs, kwargs, ret, mdefs)
+        self.emit('class', helper_name, [], helper_methods)
+        return helper_name, clean_params, defaults
+
     def compile_func_def(self, stmt):
         if stmt.is_generic:
             raise CompileError("Generic functions can only be defined at top level", stmt)
         is_generator = contains_yield(stmt.body)
+        is_async = bool(getattr(stmt, 'is_async', False))
+        if is_async:
+            if is_generator:
+                raise CompileError(
+                    "async generators are not supported", stmt)
+            self.func_names.add(stmt.name)
+            helper_name, clean_params, defaults = \
+                self._build_async_machine(stmt, is_method=False)
+            wrapper_code = self._generator_wrapper_code(
+                helper_name, clean_params, is_method=False,
+                result_type='coroutine')
+            self.emit('func', stmt.name, wrapper_code, clean_params,
+                      stmt.varargs, stmt.kwargs, 'coroutine', defaults)
+            return
         if is_generator:
             self.func_names.add(stmt.name)
             helper_name, clean_params, defaults = \
@@ -1584,6 +1872,43 @@ class Compiler:
                       stmt.return_type)
             return
 
+        native_sig = self._native_func_type(stmt)
+        if native_sig is not None:
+            mode_type, native_ret_type = native_sig
+            sub.native_mode = mode_type
+            sub._native_func_name = stmt.name
+            sub._native_ret_type = native_ret_type
+            sub.break_label = None
+            sub.continue_label = None
+            sub.loop_depth = 0
+            for s in stmt.body:
+                sub.compile_stmt_native(s)
+            sub.emit('native_ret_default', native_ret_type)
+            sub.emit('halt')
+            clean_params, _ = self._clean_params(stmt)
+            self.emit('func_native', stmt.name, mode_type,
+                      native_ret_type, sub.code, clean_params,
+                      stmt.return_type)
+            # 同时保留通用 boxed 版本，供函数值、导出包装和间接调用使用；
+            # 直接调用点在 asm 后端会优先走原生标量函数。
+            sub = Compiler(parent=self)
+            sub.last_name_map = dict(self.force_globals)
+            sub.force_globals = capture_map
+            for p in stmt.params:
+                if p.get('type'):
+                    sub.var_types[p['name']] = p['type']
+                sub.bound_names.add(p['name'])
+                if p['name'] in captured and self.aot_mode:
+                    t = sub.new_temp(p.get('type'))
+                    sub.emit('var', t, p['name'])
+                    sub.emit('global_set', capture_map[p['name']], t)
+            if stmt.varargs:
+                sub.var_types[stmt.varargs] = 'list'
+                sub.bound_names.add(stmt.varargs)
+            if stmt.kwargs:
+                sub.var_types[stmt.kwargs] = 'dict'
+                sub.bound_names.add(stmt.kwargs)
+
         old_break = self.break_label
         old_continue = self.continue_label
         self.break_label = None
@@ -1595,7 +1920,9 @@ class Compiler:
         sub.emit('halt')
         clean_params, defaults = self._clean_params(stmt)
         ret_type = 'generator' if is_generator else stmt.return_type
-        self.emit('func', stmt.name, sub.code, clean_params,
+        func_code = self._attach_exception_table(
+            sub.code, sub.exception_table)
+        self.emit('func', stmt.name, func_code, clean_params,
                   stmt.varargs, stmt.kwargs, ret_type, defaults)
 
     def _apply_decorator_to_name(self, stmt, func_name):
@@ -1733,6 +2060,170 @@ class Compiler:
             return False
         return False
 
+    # ---------- 标量类型原生特化（i32 / float / double / bool） ----------
+
+    def _native_func_type(self, stmt):
+        """识别可生成原生寄存器 ABI 的标量函数，返回 (参数类型, 返回类型)。
+
+        规则与 i64 的 int 特化一致：顶层、无默认值/可变参数/装饰器/重载、
+        最多 4 个参数，函数体只使用支持的原生运算。
+        新类型特化仅用于 AOT；解释器/VM 路径保持原有通用函数。
+        """
+        if not self.aot_mode:
+            return None
+        if getattr(stmt, 'is_decorated', False):
+            return None
+        if len(self.concrete_overloads.get(stmt.name, [])) > 1:
+            return None
+        if stmt.name in self._generic_templates():
+            return None
+        if stmt.varargs or stmt.kwargs:
+            return None
+        if any(p.get('default') is not None for p in stmt.params):
+            return None
+        if len(stmt.params) > 4:
+            return None
+        native_types = ('i32', 'i64', 'float', 'double', 'bool')
+        ret = stmt.return_type
+        if ret not in native_types:
+            return None
+        if stmt.params:
+            mode = stmt.params[0].get('type')
+            if mode not in native_types:
+                return None
+            if any(p.get('type') != mode for p in stmt.params):
+                return None
+            if ret != mode and not (mode != 'bool' and ret == 'bool'):
+                return None
+        else:
+            mode = ret
+        if not self._body_is_native(stmt.body, stmt.name, mode, ret):
+            return None
+        return mode, ret
+
+    @staticmethod
+    def _native_cat(t):
+        return 'bool' if t == 'bool' else 'num'
+
+    @staticmethod
+    def _native_literal_cat(value, mode):
+        if isinstance(value, bool):
+            return 'bool'
+        if isinstance(value, int):
+            return 'num'
+        if isinstance(value, float):
+            return 'num' if mode in ('float', 'double') else None
+        if isinstance(value, Decimal):
+            return 'num' if mode in ('float', 'double') else None
+        return None
+
+    def _native_expr_cat(self, expr, fname, mode, ret_type):
+        """返回原生表达式的类别：'num'（mode 类型）或 'bool'，不支持返回 None。"""
+        if isinstance(expr, Literal):
+            return self._native_literal_cat(expr.value, mode)
+        if isinstance(expr, Variable):
+            return self._native_cat(mode)
+        if isinstance(expr, Binary):
+            lc = self._native_expr_cat(expr.left, fname, mode, ret_type)
+            rc = self._native_expr_cat(expr.right, fname, mode, ret_type)
+            if lc is None or rc is None:
+                return None
+            op = expr.op
+            if op in ('+', '-', '*', '/'):
+                if mode == 'bool' or (op == '/' and mode in ('i32', 'i64')):
+                    return None
+                return 'num' if lc == 'num' and rc == 'num' else None
+            if op in ('<', '>', '<=', '>=', '==', '!='):
+                if mode == 'bool':
+                    return 'bool'
+                return 'bool' if lc == 'num' and rc == 'num' else None
+            if op in ('and', 'or'):
+                return 'bool'
+            return None
+        if isinstance(expr, Unary):
+            sc = self._native_expr_cat(expr.right, fname, mode, ret_type)
+            if sc is None:
+                return None
+            if expr.op == '-':
+                return 'num' if mode != 'bool' and sc == 'num' else None
+            if expr.op in ('not', '!'):
+                return 'bool'
+            return None
+        if isinstance(expr, IfExpr):
+            cc = self._native_expr_cat(expr.condition, fname, mode, ret_type)
+            tc = self._native_expr_cat(expr.then_expr, fname, mode, ret_type)
+            ec = self._native_expr_cat(expr.else_expr, fname, mode, ret_type)
+            if cc is None or tc is None or tc != ec:
+                return None
+            return tc
+        if isinstance(expr, Assign):
+            vc = self._native_expr_cat(expr.value, fname, mode, ret_type)
+            if not isinstance(expr.name, Variable) or \
+                    vc != self._native_cat(mode):
+                return None
+            return vc
+        if isinstance(expr, Call):
+            if not isinstance(expr.func, Variable) or \
+                    expr.func.name != fname:
+                return None
+            if not all(self._native_expr_cat(a, fname, mode, ret_type)
+                       == self._native_cat(mode) for a in expr.args):
+                return None
+            return self._native_cat(ret_type)
+        return None
+
+    def _body_is_native(self, stmts, fname, mode, ret_type):
+        expected_var = self._native_cat(mode)
+        expected_ret = self._native_cat(ret_type)
+        for s in stmts:
+            if isinstance(s, ReturnStmt):
+                if s.value is None:
+                    return False
+                if self._native_expr_cat(s.value, fname, mode, ret_type) \
+                        != expected_ret:
+                    return False
+            elif isinstance(s, DefineStmt):
+                if s.type_name:
+                    base = s.type_name.split('[')[0].strip().split()[0]
+                    if base != mode:
+                        return False
+                if s.value is not None and self._native_expr_cat(
+                        s.value, fname, mode, ret_type) != expected_var:
+                    return False
+            elif isinstance(s, IfStmt):
+                if self._native_expr_cat(
+                        s.condition, fname, mode, ret_type) is None:
+                    return False
+                if not self._body_is_native(
+                        s.body, fname, mode, ret_type):
+                    return False
+                for ec, eb in s.elifs:
+                    if self._native_expr_cat(
+                            ec, fname, mode, ret_type) is None:
+                        return False
+                    if not self._body_is_native(
+                            eb, fname, mode, ret_type):
+                        return False
+                if not self._body_is_native(
+                        s.else_body, fname, mode, ret_type):
+                    return False
+            elif isinstance(s, WhileStmt):
+                if self._native_expr_cat(
+                        s.condition, fname, mode, ret_type) is None:
+                    return False
+                if not self._body_is_native(
+                        s.body, fname, mode, ret_type):
+                    return False
+            elif isinstance(s, ExprStmt):
+                if self._native_expr_cat(
+                        s.expr, fname, mode, ret_type) is None:
+                    return False
+            elif isinstance(s, (BreakStmt, ContinueStmt)):
+                continue
+            else:
+                return False
+        return True
+
     # ---------- 类 ----------
 
     def _make_specialized_method(self, method_stmt, concrete):
@@ -1762,8 +2253,26 @@ class Compiler:
         for s in method_stmts:
             if isinstance(s, FuncDefStmt):
                 is_gen = contains_yield(s.body)
+                is_async = bool(getattr(s, 'is_async', False))
                 method_params = [
                     {'name': 'self', 'type': None, 'default': False}]
+                if is_async:
+                    if is_gen:
+                        raise CompileError(
+                            "async generators are not supported", s)
+                    helper_name, clean_params, defaults = \
+                        self._build_async_machine(
+                            s, is_method=True, base_names=stmt.bases)
+                    wrapper_code = self._generator_wrapper_code(
+                        helper_name, clean_params, is_method=True,
+                        result_type='coroutine')
+                    all_params = method_params + clean_params
+                    methods[s.name] = (wrapper_code, all_params, s.varargs,
+                                       s.kwargs, 'coroutine', defaults)
+                    self.emit('method_func', stmt.name, s.name, wrapper_code,
+                              all_params, s.varargs, s.kwargs, 'coroutine',
+                              defaults)
+                    continue
                 if is_gen:
                     # 生成器方法：内部 helper 类保存状态，方法本身只负责造
                     # 生成器实例（owner 一起带进去）
@@ -1820,9 +2329,11 @@ class Compiler:
                 clean_params, defaults = self._clean_params(s)
                 all_params = method_params + clean_params
                 mret = 'generator' if is_gen else s.return_type
-                methods[s.name] = (sub.code, all_params, s.varargs,
+                method_code = self._attach_exception_table(
+                    sub.code, sub.exception_table)
+                methods[s.name] = (method_code, all_params, s.varargs,
                                    s.kwargs, mret, defaults)
-                self.emit('method_func', stmt.name, s.name, sub.code,
+                self.emit('method_func', stmt.name, s.name, method_code,
                           all_params, s.varargs, s.kwargs, mret, defaults)
         if class_defs:
             sub = Compiler(parent=self)
@@ -2619,6 +3130,13 @@ class Compiler:
             self.emit('yield', t, src)
             return t
 
+        if isinstance(expr, AwaitExpr):
+            # await 驱动可等待对象：等价于调用 obj.__await__() 并取返回值。
+            return self.compile_expr(Call(
+                Attribute(expr.value, '__await__',
+                          line=expr.line, col=expr.col),
+                [], [], line=expr.line, col=expr.col))
+
         if isinstance(expr, Literal):
             v = expr.value
             t = self.new_temp(self._infer_literal_type(v))
@@ -3214,3 +3732,82 @@ class Compiler:
                 "Unsupported call in int_mode (only recursive calls to itself are supported)", expr)
 
         raise CompileError(f"Expression not supported in int_mode: {type(expr).__name__}", expr)
+
+    # ---------- 表达式（其他标量类型的原生特化） ----------
+
+    def compile_expr_native(self, expr):
+        mode = self.native_mode
+        ret_type = self._native_ret_type
+        expected = self._native_cat(mode)
+        cat = self._native_expr_cat(expr, self._native_func_name,
+                                    mode, ret_type)
+        if cat is None:
+            raise CompileError(
+                f"Expression not supported in {mode}_mode: "
+                f"{type(expr).__name__}", expr)
+
+        if isinstance(expr, Literal):
+            return ('imm', expr.value), cat
+
+        if isinstance(expr, Variable):
+            return ('reg', expr.name), cat
+
+        if isinstance(expr, Binary):
+            lt, lc = self.compile_expr_native(expr.left)
+            rt, rc = self.compile_expr_native(expr.right)
+            t = self.new_temp('bool' if cat == 'bool' else mode)
+            self.emit('native_bin', mode, expr.op, t, lt, rt, lc, rc)
+            return ('tmp', t), cat
+
+        if isinstance(expr, Unary):
+            src, sc = self.compile_expr_native(expr.right)
+            t = self.new_temp('bool' if cat == 'bool' else mode)
+            self.emit('native_un', mode, expr.op, t, src, sc)
+            return ('tmp', t), cat
+
+        if isinstance(expr, IfExpr):
+            cond, cc = self.compile_expr_native(expr.condition)
+            t = self.new_temp('bool' if cat == 'bool' else mode)
+            else_label = self.new_label()
+            end_label = self.new_label()
+            self.emit('native_jz', mode, cc, cond, else_label)
+            then_src, then_cat = self.compile_expr_native(expr.then_expr)
+            self.emit('native_assign', mode, t, then_src, then_cat)
+            self.emit('goto', end_label)
+            self.emit_label(else_label)
+            else_src, else_cat = self.compile_expr_native(expr.else_expr)
+            self.emit('native_assign', mode, t, else_src, else_cat)
+            self.emit_label(end_label)
+            return ('tmp', t), cat
+
+        if isinstance(expr, Assign):
+            val, vc = self.compile_expr_native(expr.value)
+            if not isinstance(expr.name, Variable) or vc != expected:
+                raise CompileError(
+                    f"native assignment type mismatch in {mode}_mode", expr)
+            self.emit('native_store_var', mode, expr.name.name, val)
+            return val, vc
+
+        if isinstance(expr, Call):
+            if isinstance(expr.func, Variable) and \
+                    expr.func.name == self._native_func_name:
+                args = []
+                for a in expr.args:
+                    av, ac = self.compile_expr_native(a)
+                    if ac != expected:
+                        raise CompileError(
+                            f"native call argument type mismatch in {mode}_mode",
+                            a)
+                    args.append(av)
+                t = self.new_temp(
+                    'bool' if self._native_cat(ret_type) == 'bool' else mode)
+                self.emit('native_call', mode, ret_type, t,
+                          expr.func.name, args)
+                return ('tmp', t), self._native_cat(ret_type)
+            raise CompileError(
+                f"Unsupported call in {mode}_mode "
+                "(only recursive calls to itself are supported)", expr)
+
+        raise CompileError(
+            f"Expression not supported in {mode}_mode: {type(expr).__name__}",
+            expr)

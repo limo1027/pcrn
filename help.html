@@ -124,7 +124,8 @@ footer {
              也可作为 @@X(code) 的输入，交给外部语言解析器
   - struct:  结构体 (声明内存布局；可作为普通变量类型，也用于 dll_import 签名)
   - buffer:  裸字节缓冲区，new_buffer(n) 创建，支持下标读写
-  - generator: 生成器 (函数体含 yield 时调用返回的实例)</code></pre><h3>下标访问 (list / dict / tuple / str / buffer 一致)</h3><pre><code>  - list[i] / tuple[i] / str[i] / buffer[i] 越界 → IndexError
+  - generator: 生成器 (函数体含 yield 时调用返回的实例)
+  - coroutine: 协程 (调用 async def 函数返回的惰性实例)</code></pre><h3>下标访问 (list / dict / tuple / str / buffer 一致)</h3><pre><code>  - list[i] / tuple[i] / str[i] / buffer[i] 越界 → IndexError
   - dict[k] 缺 key → KeyError（消息里带那个 key）
   - 对不可下标的对象取下标 / 下标赋值 → TypeError
   - 下标可以是 int / i64 / i32 / bool；负下标从末尾数
@@ -444,7 +445,41 @@ end</code></pre><h3>装饰器脱糖规则</h3><pre><code>* 脱糖规则
   - 泛型函数可以装饰：每个白名单特化（如 g__int / g__float）
     在定义处分别套一次装饰器。
   - 被装饰的函数不做 int 特化，避免绕过装饰后的函数值。
-  - 类方法上的 @ 装饰暂未支持。</code></pre><h2 id="ch6">六、 面向对象 (类)</h2><pre><code>class a(b, c):
+  - 类方法上的 @ 装饰暂未支持。</code></pre><h3>async / await（协程）</h3><pre><code>11. async / await
+async def fetch(int x) -&gt; int:
+    return x * 2
+end
+
+c &lt;- fetch(21)          # 返回 coroutine 实例，不执行函数体
+print(type(c))          # coroutine
+print(await c)          # 42
+
+async def main() -&gt; int:
+    a &lt;- await fetch(1)
+    return a + (await fetch(2))
+end
+print(await main())     # 5</code></pre><h3>async / await 语义</h3><pre><code>* 语义
+  - async def 定义的函数调用后只返回 coroutine（惰性，函数体尚未执行），
+    参数先保存在 coroutine 里。
+  - await expr 驱动可等待对象执行并返回结果：
+      1) 编译器生成的 coroutine：执行到函数 return 并返回该值；
+      2) 普通对象：调用它的 __await__() 无参方法并返回结果。
+  - async 函数返回类型注解写的是「await 之后得到的结果类型」，
+    而不是 coroutine 类型；函数调用的静态类型是 coroutine。
+  - coroutine 是一次性的：第一次 await 后再次 await 抛 RuntimeError。
+  - async 函数体里可以有嵌套 await、递归 await、循环、条件、try/except。
+  - 顶层（脚本 main）也可以直接 await。
+  - 类方法可以写成 async def，方法里同样用 await self.other()。
+  - type(c) / c is coroutine / match case coroutine 都识别 coroutine。</code></pre><h3>async / await 约束</h3><pre><code>* 约束
+  - await 只能出现在 async 函数体或顶层；普通函数、类体里的 await 报错。
+  - await 的目标静态类型必须是 coroutine / any / unknown / 类实例
+    （类实例可以自行实现 __await__）；await 一个 int 等会报错。
+  - 不支持 async generator（async 函数体里出现 yield 报错）。
+  - 不支持 async 泛型函数（async def T[...] ... 报错）。
+  - 不支持 public async def 的 C ABI 动态库导出。
+  - async 只支持多行 def 形式：不支持单行函数写法，也不支持 @ 装饰器。
+  - 没有并发调度器：await 是同步驱动，没有 gather / sleep / 任务 / 事件循环。
+  - 类方法上的 @ 装饰仍暂未支持（与普通方法一致）。</code></pre><h2 id="ch6">六、 面向对象 (类)</h2><pre><code>class a(b, c):
     # 继承 b 和 c
 
     def __init__(int x, int y) -&gt; none:
