@@ -1,8 +1,8 @@
 {
     "name": "pcrn-language",
     "displayName": "pcrn Language Support",
-    "description": "pcrn (Readable Native, Python and C) syntax highlighting, LSP, run/AOT compile, and .pcrnc disassembly preview",
-    "version": "0.3.1",
+    "description": "PCRN — Pythonic and Characteristic: Readable and Nippy. Syntax highlighting, LSP, run/AOT compile, and .pcrnc disassembly preview",
+    "version": "0.7.0",
     "publisher": "lq",
     "engines": { "vscode": "^1.80.0" },
     "categories": ["Programming Languages"],

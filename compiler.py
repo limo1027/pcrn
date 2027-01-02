@@ -14,17 +14,17 @@ from class_and_vars import (
     RangeExpr, IfExpr, Attribute, Subscript, IsCheck, AddressOf,
     Variable, Starred, CodeLiteral, YieldExpr, AwaitExpr,
     # 值
-    NULL, UNKNOWN, I64, contains_yield
+    NULL, UNKNOWN, I64, contains_yield, C_ABI_TYPES
 )
 from struct_layout import compute_layouts
 import copy
-import pathlib
 import re
 from decimal import Decimal
 from ast_parse import Parser
 from token_parse import split_token
 from errors import ParseError, LexerError
-import os
+import cpcrn_support
+import operator_loader
 
 
 class CompileError(Exception):
@@ -98,6 +98,7 @@ class Compiler:
             self.struct_layouts = parent.struct_layouts
             self.classes_with_asm = parent.classes_with_asm
             self.class_info = parent.class_info
+            self.custom_operators = parent.custom_operators
         else:
             self.aot_mode = aot_mode
             # release：AOT 构建里去掉运行时错误的行列号（不发 pos 指令）
@@ -122,6 +123,8 @@ class Compiler:
             self.fresh_temps = set()
             # 泛型模板：name -> [FuncDefStmt, ...]
             self.generic_templates = {}
+            # 自定义中缀运算符：operator -> {name, prio, ...}
+            self.custom_operators = {}
             # 已经特化出来的函数：(id(模板), 具体类型) -> 特化后的函数名
             self.specialized = {}
             # 公开泛型特化的导出信息
@@ -366,31 +369,28 @@ class Compiler:
     def compile_program(self, program, dir_name=None):
         # 泛型模板：主文件 + import 进来的模块（名字按 import 规则扁平化）
         self.generic_templates = {}
+        self.custom_operators = dict(
+            getattr(program, 'custom_operators', {}) or {})
+        loaded_modules = set()
 
-        def load_module_ast(module_name):
-            """加载模块 AST，每次调用都重新读取和解析文件"""
-            # 搜索模块文件
-            search_paths = [pathlib.Path(os.path.dirname(__file__)), pathlib.Path(
-                os.path.dirname(__file__) + "/lib"),]
-            if dir_name:
-                search_paths.append(pathlib.Path(dir_name))
-            module_path = None
-            for base in search_paths:
-                candidate = base / (module_name + '.pcrn')
-                if candidate.exists():
-                    module_path = candidate
-                    break
-
-            if not module_path:
+        def load_module_ast(module_name, ref, source_text=None):
+            """加载模块 AST；source_text 非空时使用内嵌源码（cpcrn）。"""
+            if source_text is None and (
+                    ref is None or ref.kind != 'source'):
                 print(f"Warning: module '{module_name}' not found")
                 return None
+            module_path = ref.path
 
             # 读取并解析
-            mod_code = module_path.read_text(encoding='utf-8')
-            mod_parser = Parser(split_token(mod_code))
+            mod_code = (source_text if source_text is not None
+                        else module_path.read_text(encoding='utf-8'))
             try:
+                extras = operator_loader.collect_imported_operators(
+                    mod_code, dir_name)
+                mod_parser = Parser(split_token(mod_code), extras)
                 mod_program = mod_parser.parse()
-            except (ParseError, LexerError) as e:
+            except (ParseError, LexerError,
+                    operator_loader.OperatorDiscoveryError) as e:
                 raise CompileError(
                     f"Failed to parse module '{module_name}' ({module_path}): {e}")
 
@@ -415,39 +415,105 @@ class Compiler:
                     resolved_body.append(stmt)
 
             return (resolved_body, own_class_names, own_func_names,
-                    dict(mod_program.generic_templates or {}))
+                    dict(mod_program.generic_templates or {}),
+                    dict(mod_program.custom_operators or {}))
 
         def resolve_import(import_stmt):
             """处理单个 import 或 from-import，返回要注入 AST 的语句列表"""
             module_name = import_stmt.module
+            module_key = module_name.replace('\\', '/').replace('.', '/')
+            loaded_modules.add(module_key)
+            prelude = []
+            # 导入 pkg.sub 时先执行父包的 __init__。
+            for parent in cpcrn_support.package_parents(module_name):
+                parent_key = parent.replace('.', '/')
+                if parent_key in loaded_modules:
+                    continue
+                try:
+                    parent_ref = cpcrn_support.find_module(parent, dir_name)
+                except cpcrn_support.CpcrnError as e:
+                    raise CompileError(str(e), import_stmt)
+                if parent_ref is not None and parent_ref.is_package:
+                    loaded_modules.add(parent_key)
+                    prelude.extend(resolve_import(ImportStmt(
+                        parent, None, [], line=import_stmt.line,
+                        col=import_stmt.col)))
 
-            # 加载模块 AST
-            loaded = load_module_ast(module_name)
+            try:
+                ref = cpcrn_support.find_module(module_name, dir_name)
+            except cpcrn_support.CpcrnError as e:
+                raise CompileError(str(e), import_stmt)
+            if ref is None:
+                print(f"Warning: module '{module_name}' not found")
+                return prelude
+            if ref.kind == 'cpcrn':
+                # AOT 编译器无法让宿主的运行期装载原始映像；若清单带内嵌
+                # 源码，就在编译期按源码模块内联进宿主（不需要原 .pcrn）。
+                embedded = ref.manifest.get('source')
+                if self.aot_mode and isinstance(embedded, str):
+                    loaded = load_module_ast(module_name, ref, embedded)
+                else:
+                    if self.aot_mode:
+                        raise CompileError(
+                            f"cpcrn module '{module_name}' has no embedded "
+                            f"source and cannot be AOT-imported", import_stmt)
+                    decls, missing = cpcrn_support.make_import_decls(
+                        ref.manifest, module_name,
+                        import_stmt.alias, import_stmt.names,
+                        wildcard=import_stmt.wildcard)
+                    if missing:
+                        raise CompileError(
+                            f"cpcrn module '{module_name}' does not export: "
+                            + ', '.join(missing), import_stmt)
+                    return prelude + [DllImportStmt(
+                        ref.path.as_posix(), decls,
+                        line=import_stmt.line, col=import_stmt.col)]
+            else:
+                # 加载模块 AST
+                loaded = load_module_ast(module_name, ref)
             if loaded is None:
-                return []
-            mod_body, own_class_names, own_func_names, mod_generics = loaded
+                return prelude
+            (mod_body, own_class_names, own_func_names, mod_generics,
+             mod_operators) = loaded
+            for op, info in mod_operators.items():
+                old = self.custom_operators.get(op)
+                if old is not None and (
+                        old.get('prio') != info.get('prio')
+                        or old.get('assoc', 'left')
+                        != info.get('assoc', 'left')):
+                    raise CompileError(
+                        f"Operator '{op}' has conflicting priority/associativity: "
+                        f"{old.get('prio')}/{old.get('assoc', 'left')} vs "
+                        f"{info.get('prio')}/{info.get('assoc', 'left')}",
+                        import_stmt)
+                if old is None:
+                    self.custom_operators[op] = dict(info)
 
             # 建立别名映射
             # e.g., from math import cube as c -> {"cube": "c"}
+            from_mode = bool(import_stmt.names) or bool(import_stmt.wildcard)
             from_imports = {}
             if import_stmt.names:
                 for orig, alias in import_stmt.names:
                     from_imports[orig] = alias if alias else orig
 
             # 决定前缀
-            if import_stmt.names:
-                prefix = ""  # from-import 模式下函数名保持原名或别名
-            elif import_stmt.alias:
-                prefix = import_stmt.alias + "_"
+            if from_mode:
+                prefix = ""  # from-import / import * 保持原名或别名
             else:
-                prefix = module_name + "_"
+                prefix = cpcrn_support.import_prefix(
+                    module_name, import_stmt.alias)
 
             expanded_body = []
             for stmt in mod_body:
                 if isinstance(stmt, DecoratorStmt) and stmt.func is not None:
                     # 被装饰的函数名和装饰器引用遵循同一套扁平命名
                     orig_name = stmt.func.name
-                    if import_stmt.names:
+                    if import_stmt.wildcard and not import_stmt.names \
+                            and (orig_name.startswith('_')
+                                 or stmt.func.visibility == 'private'):
+                        continue
+                    if from_mode:
                         if orig_name in from_imports:
                             stmt.func.name = from_imports[orig_name]
                         stmt.target = from_imports.get(stmt.target, stmt.target)
@@ -457,10 +523,17 @@ class Compiler:
                                 or stmt.target in own_class_names:
                             stmt.target = prefix + stmt.target
                     expanded_body.append(stmt)
+                elif isinstance(stmt, FuncDefStmt) and stmt.operator:
+                    # 自定义运算符是全局语法设施：不按 import 方式改名或过滤。
+                    expanded_body.append(stmt)
                 elif isinstance(stmt, (FuncDefStmt, ClassDefStmt)):
                     orig_name = stmt.name
+                    if import_stmt.wildcard and not import_stmt.names \
+                            and (orig_name.startswith('_')
+                                 or stmt.visibility == 'private'):
+                        continue
 
-                    if import_stmt.names:
+                    if from_mode:
                         # from-import 模式：如果在导入名单里，直接改名
                         if orig_name in from_imports:
                             stmt.name = from_imports[orig_name]
@@ -471,7 +544,7 @@ class Compiler:
                     if isinstance(stmt, ClassDefStmt):
                         # 基类引用遵循同一套扁平命名：
                         # 模块内部的 class A(B) -> class mod_A(mod_B)
-                        if import_stmt.names:
+                        if from_mode:
                             stmt.bases = [from_imports.get(b, b)
                                           for b in stmt.bases]
                         else:
@@ -485,15 +558,21 @@ class Compiler:
 
             # 模块里的泛型模板：名字同样按 import 规则扁平化
             for gname, gtempls in mod_generics.items():
-                if import_stmt.names:
-                    if gname not in from_imports:
-                        continue
-                    new_name = from_imports[gname]
+                if import_stmt.names and gname not in from_imports:
+                    continue
+                if import_stmt.wildcard and not import_stmt.names \
+                        and gname.startswith('_'):
+                    continue
+                if from_mode:
+                    new_name = from_imports.get(gname, gname)
                 else:
                     new_name = prefix + gname
                 for gtempl in (gtempls if isinstance(gtempls, list)
                                else [gtempls]):
-                    if import_stmt.names:
+                    if import_stmt.wildcard and not import_stmt.names \
+                            and gtempl.visibility == 'private':
+                        continue
+                    if from_mode:
                         gtempl.type_whitelist = [from_imports.get(t, t)
                                                  for t in gtempl.type_whitelist]
                     else:
@@ -504,7 +583,7 @@ class Compiler:
                     self.generic_templates.setdefault(
                         new_name, []).append(gtempl)
 
-            return expanded_body
+            return prelude + expanded_body
 
         # ---------- 主循环：处理顶层 AST ----------
         new_body = []
@@ -605,6 +684,46 @@ class Compiler:
                 exports.append(exp)
         if exports:
             self.emit('exports', exports)
+        # cpcrn 模块导出表：public 函数全部导出；未写 visibility 的顶层函数
+        # 如果签名能直接映射到 C ABI（有类型、无可变参数、非生成器/
+        # 异步/运算符/泛型、无重载），也默认导出，和“普通模块里的函数直接用”
+        # 的体验一致。private def 与不兼容签名的函数不进入模块清单。
+        module_exports = list(exports)
+        module_names = {e[0] for e in module_exports}
+        top_level_counts = {}
+        for stmt in program.body:
+            if isinstance(stmt, FuncDefStmt):
+                if not stmt.is_generic and not stmt.operator:
+                    top_level_counts[stmt.name] = \
+                        top_level_counts.get(stmt.name, 0) + 1
+            elif isinstance(stmt, DecoratorStmt) and stmt.func is not None:
+                top_level_counts[stmt.func.name] = \
+                    top_level_counts.get(stmt.func.name, 0) + 1
+        for stmt in program.body:
+            if not isinstance(stmt, FuncDefStmt):
+                continue
+            if stmt.visibility is not None or stmt.operator \
+                    or stmt.is_generic or stmt.is_async:
+                continue
+            if stmt.name in module_names:
+                continue
+            if top_level_counts.get(stmt.name, 0) != 1:
+                continue
+            if contains_yield(stmt.body) or stmt.varargs or stmt.kwargs:
+                continue
+            if stmt.return_type not in C_ABI_TYPES:
+                continue
+            if any(p.get('type') not in C_ABI_TYPES for p in stmt.params):
+                continue
+            entry = (
+                stmt.name,
+                [(p['name'], p.get('type')) for p in stmt.params],
+                stmt.return_type)
+            if entry not in module_exports:
+                module_exports.append(entry)
+                module_names.add(stmt.name)
+        if module_exports:
+            self.emit('module_exports', module_exports)
         self.emit('halt')
         return self.code, self.exception_table
 
@@ -731,11 +850,15 @@ class Compiler:
         if isinstance(stmt, DllImportStmt):
             descs = []
             for f in stmt.funcs:
-                descs.append((
+                desc = (
                     f.name,
                     [(p['name'], p.get('type'), p.get('modifier'))
                      for p in f.params],
-                    f.return_type))
+                    f.return_type)
+                if getattr(f, 'export_name', None):
+                    # cpcrn：pcrn 侧可见名与原生导出名可以不同
+                    desc = desc + (f.export_name,)
+                descs.append(desc)
             self.emit('dll_import', stmt.path, descs)
             return
         if isinstance(stmt, UnpackAssignStmt):
@@ -903,7 +1026,7 @@ class Compiler:
             return
         if stmt.is_ref:
             raise CompileError(
-                "ref has been removed (pcrn 0.1.0 new memory model); use a <- b directly for a deep copy", stmt)
+                "ref has been removed (new memory model); use a <- b directly for a deep copy", stmt)
         if stmt.value is not None:
             src = self.compile_expr(stmt.value)
         else:
@@ -2879,6 +3002,14 @@ class Compiler:
 
     def compile_binary(self, expr):
         op = expr.op
+        custom = self.custom_operators.get(op)
+        if custom is not None:
+            # 自定义中缀运算符：a OP b 脱糖为内部函数调用 OP(a, b)。
+            call = Call(
+                Variable(custom['name'], line=expr.line, col=expr.col),
+                [expr.left, expr.right], [],
+                line=expr.line, col=expr.col)
+            return self.compile_expr(call)
         lt = self.compile_expr(expr.left)
         rt = self.compile_expr(expr.right)
 

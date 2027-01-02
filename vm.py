@@ -291,7 +291,7 @@ class VM:
         if kind == 'dll_import':
             self.interpreter.install_dll(op[1], op[2], self.scope)
             return
-        if kind == 'exports':
+        if kind in ('exports', 'module_exports'):
             return
         elif kind == 'end_try':
             # op = ('end_try', normal_label, finally_label)

@@ -383,7 +383,13 @@ def split_token(code):
         if matched:
             continue
 
-        raise LexerError(f"Unknown character: {ch!r}", line, col)
+        # 自定义运算符可以包含任意符号（例如 ? / $ / ⊕）。
+        # 已知内建运算符仍然按最长匹配切分；未知符号在这里先各自成为一个
+        # SYMBOL token，连续的符号会在语法层按“相邻且无空白”拼回一个
+        # 自定义运算符（例如 '?' + ':' -> '?:'）。
+        tokens.append(Token('SYMBOL', ch, line, col))
+        advance()
+        continue
 
     tokens.append(Token('EOF', 'EOF', line, col))
     return tokens

@@ -6,7 +6,7 @@ labels: bug
 assignees: ''
 ---
 ## 环境信息
-- pcrn 版本或 commit: <!-- 例如 v0.1.0 / a1b2c3d -->
+- pcrn 版本或 commit: <!-- 例如 0.7.0 / a1b2c3d -->
 - 运行方式: 
   - [ ] 解释器(python pcrn.py run)
   - [ ] REPL

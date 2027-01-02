@@ -1,16 +1,17 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""pcrn 语言服务器 (LSP over stdio, JSON-RPC) — 按 pcrn 0.1.0 语法文档实现"""
+"""PCRN language server (LSP over stdio, JSON-RPC) — aligned with PCRN 0.7.0."""
 import json
 import re
 import sys
+from version import PCRN_VERSION
 # ============ 词典（依据语法文档）============
 KEYWORD_DOC = {
     # 变量定义
     "<-":    "Assignment (pcrn uses <- instead of =)",
     "<->":   "Swap two variables",
     "define": "Declare a variable only, assigned null. define const FALLTHROUGH enables match fallthrough.",
-    "ref":   "Pass by reference, sharing the underlying memory. Can only bind variables.",
+    "ref":   "Removed: assign directly for a deep copy, or use buffer for raw memory.",
     "const": "Constant modifier; modifying throws ConstChangingError",
     "public": "Attribute/DLL export visibility",
     "private": "Attribute visibility",
@@ -370,7 +371,7 @@ def handle(msg):
                 "completionProvider": {"triggerCharacters": ["(", "."]},
                 "definitionProvider": True,
             },
-            "serverInfo": {"name": "pcrn-lsp", "version": "0.3.0"},
+            "serverInfo": {"name": "pcrn-lsp", "version": PCRN_VERSION},
         }})
     elif method == "textDocument/didOpen":
         p = msg["params"]

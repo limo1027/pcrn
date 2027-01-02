@@ -4,12 +4,10 @@
   - 作用域 / 类型 / 常量 / ref / goto 检查
   - 未定义变量 -> unknown（警告，不中断编译）
   - match / with / using / 解包 / 重载 / null 规则检查
-  - 收集 warnings，由 main.py 打印到 stderr
+  - 收集 warnings，由 pcrn.py 打印到 stderr
 """
 
 from decimal import Decimal
-import pathlib
-import os
 from class_and_vars import (
     # 程序结构
     CompoundStmt, FuncDefStmt, ClassDefStmt, StructDefStmt,
@@ -34,6 +32,8 @@ from class_and_vars import (
 from ast_parse import ParseError, Parser
 from token_parse import split_token, LexerError
 from errors import CheckError
+import cpcrn_support
+import operator_loader
 
 
 BUILTIN_NAMES = {
@@ -57,7 +57,10 @@ SCALAR_TYPES = {'int', 'i64', 'i32', 'float', 'double', 'bi', 'str', 'bool',
 
 
 class Checker:
-    def __init__(self, source_path=None):
+    def __init__(self, source_path=None, aot_mode=False):
+        # aot_mode: AOT 编译时，带内嵌源码的 cpcrn 模块按源码内联编译；
+        # 解释执行则把 cpcrn 作为原始机器码模块在运行期加载。
+        self.aot_mode = aot_mode
         # 每层作用域: {name: {type, annotated, is_const}}
         self.scope_stack = [{}]
         # 函数签名: name -> [ {param_types, param_names, defaults_count,
@@ -91,6 +94,10 @@ class Checker:
         self.exports = []
         # 泛型模板：name -> FuncDefStmt（编译期按实参类型特化）
         self.generic_templates = {}
+        # 自定义中缀运算符：operator -> {name, prio, ...}
+        self.custom_operators = {}
+        # 已注册的 import 模块（用于父包 __init__ 只自动注册一次）
+        self.imported_modules = set()
         # 正在检查的泛型函数体里的占位符名（'T'），null 表示普通函数
         self.type_param = None
         self.source_path = source_path
@@ -158,6 +165,8 @@ class Checker:
     # ---------- 入口 ----------
 
     def check(self, program):
+        self.custom_operators = dict(
+            getattr(program, 'custom_operators', {}) or {})
         self._collect_labels(program.body)
         # 1) struct 先登记名字，再校验字段（允许嵌套后声明的 struct）
         for stmt in program.body:
@@ -278,6 +287,11 @@ class Checker:
             self.dll_functions[f.name] = f
 
     def _check_export(self, stmt):
+        if getattr(stmt, 'operator', None):
+            raise CheckError(
+                f"Custom operator '{stmt.operator}' cannot be exported as a "
+                f"C ABI function",
+                line=stmt.line, col=stmt.col)
         if stmt.name in self.exports:
             raise CheckError(
                 f"Exported function '{stmt.name}' cannot be overloaded (C ABI has no overloading)",
@@ -300,34 +314,81 @@ class Checker:
 
     def _register_import(self, stmt):
         """把模块里的函数签名 / 类名注册进当前检查器。"""
-        search_paths = [pathlib.Path(os.path.dirname(__file__)), pathlib.Path(
-            os.path.dirname(__file__) + "/lib"),]
-        if self.source_path:
-            search_paths.append(pathlib.Path(self.source_path))
-        module_path = None
-        for base in search_paths:
-            candidate = base / (stmt.module + '.pcrn')
-            if candidate.exists():
-                module_path = candidate
-                break
-        if module_path is None:
+        module_key = stmt.module.replace('\\', '/').replace('.', '/')
+        self.imported_modules.add(module_key)
+        for parent in cpcrn_support.package_parents(stmt.module):
+            parent_key = parent.replace('.', '/')
+            if parent_key in self.imported_modules:
+                continue
+            try:
+                parent_ref = cpcrn_support.find_module(parent, self.source_path)
+            except cpcrn_support.CpcrnError as e:
+                raise CheckError(str(e), line=stmt.line, col=stmt.col)
+            if parent_ref is not None and parent_ref.is_package:
+                self.imported_modules.add(parent_key)
+                self._register_import(ImportStmt(
+                    parent, None, [], line=stmt.line, col=stmt.col))
+        try:
+            ref = cpcrn_support.find_module(stmt.module, self.source_path)
+        except cpcrn_support.CpcrnError as e:
+            raise CheckError(str(e), line=stmt.line, col=stmt.col)
+        if ref is None:
             self.warn(f"Module '{stmt.module}' not found", stmt)
             return
+        embedded_source = None
+        if ref.kind == 'cpcrn' and self.aot_mode \
+                and isinstance(ref.manifest.get('source'), str):
+            embedded_source = ref.manifest['source']
+        if ref.kind == 'cpcrn' and embedded_source is None:
+            try:
+                decls, missing = cpcrn_support.make_import_decls(
+                    ref.manifest, stmt.module, stmt.alias, stmt.names,
+                    wildcard=stmt.wildcard)
+            except cpcrn_support.CpcrnError as e:
+                raise CheckError(str(e), line=stmt.line, col=stmt.col)
+            if missing:
+                raise CheckError(
+                    f"cpcrn module '{stmt.module}' does not export: "
+                    + ', '.join(missing), line=stmt.line, col=stmt.col)
+            sync_path = ref.path.as_posix()
+            for decl in decls:
+                self._register_dll_import(DllImportStmt(
+                    sync_path, [decl], line=stmt.line, col=stmt.col))
+            return
+        module_path = ref.path
         try:
-            mod_src = module_path.read_text(encoding='utf-8')
-            mod_program = Parser(split_token(mod_src)).parse()
-        except (OSError, LexerError, ParseError) as e:
+            mod_src = (embedded_source if embedded_source is not None
+                       else module_path.read_text(encoding='utf-8'))
+            extras = operator_loader.collect_imported_operators(
+                mod_src, self.source_path)
+            mod_program = Parser(split_token(mod_src), extras).parse()
+        except (OSError, LexerError, ParseError,
+                operator_loader.OperatorDiscoveryError) as e:
             self.warn(f"Failed to parse module '{stmt.module}': {e}", stmt)
             return
 
+        # 模块里定义/再导入的自定义运算符全局可用（优先级必须一致）。
+        for op, info in (mod_program.custom_operators or {}).items():
+            old = self.custom_operators.get(op)
+            if old is not None and (
+                    old.get('prio') != info.get('prio')
+                    or old.get('assoc', 'left')
+                    != info.get('assoc', 'left')):
+                raise CheckError(
+                    f"Operator '{op}' has conflicting priority/associativity: "
+                    f"{old.get('prio')}/{old.get('assoc', 'left')} vs "
+                    f"{info.get('prio')}/{info.get('assoc', 'left')}",
+                    line=stmt.line, col=stmt.col)
+            if old is None:
+                self.custom_operators[op] = dict(info)
+
         from_names = dict((orig, alias or orig)
                           for orig, alias in stmt.names)
-        if stmt.names:
+        from_mode = bool(stmt.names) or bool(stmt.wildcard)
+        if from_mode:
             prefix = ''
-        elif stmt.alias:
-            prefix = stmt.alias + '_'
         else:
-            prefix = stmt.module + '_'
+            prefix = cpcrn_support.import_prefix(stmt.module, stmt.alias)
 
         module_classes = {s.name for s in mod_program.body
                           if isinstance(s, ClassDefStmt)}
@@ -335,10 +396,17 @@ class Checker:
         for s in mod_program.body:
             if isinstance(s, DecoratorStmt) and s.func is not None:
                 orig = s.func.name
-                if stmt.names:
+                if stmt.wildcard and not stmt.names and (
+                        orig.startswith('_')
+                        or s.func.visibility == 'private'):
+                    continue
+                if from_mode:
                     if orig not in from_names:
-                        continue
-                    new_name = from_names[orig]
+                        if stmt.names:
+                            continue
+                        new_name = orig
+                    else:
+                        new_name = from_names[orig]
                 else:
                     new_name = prefix + orig
                 s.func.name = new_name
@@ -347,11 +415,21 @@ class Checker:
                 else:
                     self._register_signature(s.func)
             elif isinstance(s, FuncDefStmt):
+                if s.operator:
+                    # 运算符函数不按模块前缀改名；它的可见性由运算符语法本身决定。
+                    self._register_signature(s)
+                    continue
                 orig = s.name
-                if stmt.names:
+                if stmt.wildcard and not stmt.names and (
+                        orig.startswith('_') or s.visibility == 'private'):
+                    continue
+                if from_mode:
                     if orig not in from_names:
-                        continue
-                    new_name = from_names[orig]
+                        if stmt.names:
+                            continue
+                        new_name = orig
+                    else:
+                        new_name = from_names[orig]
                 else:
                     new_name = prefix + orig
                 s.name = new_name
@@ -361,7 +439,10 @@ class Checker:
                     self._register_signature(s)
             elif isinstance(s, ClassDefStmt):
                 orig = s.name
-                if stmt.names:
+                if stmt.wildcard and not stmt.names and (
+                        orig.startswith('_') or s.visibility == 'private'):
+                    continue
+                if from_mode:
                     # 编译器会把模块里的类全部注入（未点名的保留原名），
                     # 检查器保持同样的可见性，便于解析继承链。
                     new_name = from_names.get(orig, orig)
@@ -379,11 +460,18 @@ class Checker:
                 if gname not in from_names:
                     continue
                 new_name = from_names[gname]
+            elif stmt.wildcard:
+                if gname.startswith('_'):
+                    continue
+                new_name = gname
             else:
                 new_name = prefix + gname
             for gtempl in (gtempls if isinstance(gtempls, list)
                            else [gtempls]):
-                if stmt.names:
+                if stmt.wildcard and not stmt.names \
+                        and gtempl.visibility == 'private':
+                    continue
+                if from_mode:
                     gtempl.type_whitelist = [from_names.get(t, t)
                                              for t in gtempl.type_whitelist]
                 else:
@@ -602,7 +690,7 @@ class Checker:
         # ref 已移除：语言层不再提供别名，改用深拷贝 / buffer
         if stmt.is_ref:
             raise CheckError(
-                "ref has been removed (pcrn 0.1.0 new memory model); assign directly or use buffer",
+                "ref has been removed (new memory model); assign directly or use buffer",
                 line=stmt.line, col=stmt.col)
 
         # x <- null / x <- unknown 是错误
@@ -1287,6 +1375,22 @@ class Checker:
             return 'unknown'
 
         if isinstance(expr, Binary):
+            # 自定义运算符在运行时就是名为内部标识符的普通函数调用；
+            # 静态检查借用普通调用的参数/重载/返回类型规则。
+            if expr.op in self.custom_operators:
+                info = self.custom_operators[expr.op]
+                if info['name'] not in self.function_signatures \
+                        and info['name'] not in self.dll_functions:
+                    # 传递 import（模块 import 了另一个定义运算符的模块）时，
+                    # 当前检查器未必持有那份签名；只检查操作数，不误报未定义。
+                    self.check_expr(expr.left)
+                    self.check_expr(expr.right)
+                    return 'unknown'
+                call = Call(
+                    Variable(info['name'], line=expr.line, col=expr.col),
+                    [expr.left, expr.right], [],
+                    line=expr.line, col=expr.col)
+                return self.check_expr(call)
             lt = self.check_expr(expr.left)
             rt = self.check_expr(expr.right)
             if expr.op in ('==', '=', '!=', '<', '>', '<=', '>=',

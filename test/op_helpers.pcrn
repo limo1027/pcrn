@@ -1,0 +1,4 @@
+# test23 的依赖模块：验证 import 源码模块后，自定义运算符全局可用。
+def (int a) |> (int b) [prio 7] -> int:
+    return a * 2 + b
+end

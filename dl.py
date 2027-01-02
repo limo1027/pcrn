@@ -5,7 +5,7 @@
 #   dump_pcrnc / load_pcrnc   二进制 <-> 文本 (.pcrnc.txt) 互转
 #   is_valid                缓存失效检查
 #
-# 不是 CLI。由 main.py 的子命令和测试代码 import 使用。
+# 不是 CLI。由 pcrn.py 的子命令和测试代码 import 使用。
 #
 # 文件格式 (.pcrnc):
 #   magic:    b'PCRN'          (4)
@@ -40,7 +40,9 @@ HEADER_SIZE = struct.calcsize(HEADER_FMT)
 # v6: 新增 ('pos', 行, 列) 指令（运行时错误定位）。
 # v7: 新增 ('iter', ...) / ('iter_next', ...) 迭代协议指令；生成器改由
 #     编译器降级成内部状态机类（不再在函数体 IR 里保留 yield 指令）。
-IR_VERSION = 8
+# v8: async 函数异常表 / 新增 async 相关指令形状。
+# v9: 新增 ('module_exports', ...) 指令（cpcrn 模块的默认可导出函数表）。
+IR_VERSION = 9
 
 # 文本格式里 NULL 的哨兵（None 用 'None'，NULL 用 '#NULL#'）
 NULL_SENTINEL = '#NULL#'

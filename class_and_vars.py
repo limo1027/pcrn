@@ -77,6 +77,30 @@ OPERATORS = [
     '(', ')', '[', ']', '{', '}', '.', ',', ':', ';', '@',
 ]
 
+# 内建中缀运算符按 Python 风格分层（数字越大绑定越紧）。
+# 自定义运算符的 [prio N] / [prio N; left|right] 使用同一套数值；
+# 未写 prio 时用 8、默认左结合。
+BINARY_PRECEDENCE = {
+    'or': 0, 'and': 1,
+    '==': 2, '!=': 2, '=': 2, 'is': 2,
+    '<': 3, '<=': 3, '>': 3, '>=': 3,
+    '|': 4, '^': 5, '&': 6,
+    '<<': 7, '>>': 7,
+    '+': 8, '-': 8,
+    '*': 9, '/': 9, '//': 9, '%': 9,
+    '**': 10,
+}
+DEFAULT_OPERATOR_PRIORITY = 8
+# 这些符号/关键字是 pcrn 的内建语法，不能作为自定义运算符重定义。
+# '@' 目前只用于装饰器/@@ 语法糖，允许用户把它定义为中缀运算符。
+BUILTIN_OPERATORS = (set(OPERATORS) - {'@'}) | set(BINARY_PRECEDENCE) | {'not'}
+
+
+def operator_internal_name(operator):
+    """把任意运算符映射成合法的 pcrn 内部函数名（稳定且不依赖优先级）。"""
+    return "__pcrn_op_" + operator.encode('utf-8').hex()
+
+
 BUILTIN_EXC_NAMES = (
     'Exception', 'ValueError', 'TypeError', 'IndexError', 'KeyError',
     'ZeroDivisionError', 'RuntimeError', 'NameError', 'AttributeError',
@@ -362,6 +386,11 @@ class FuncDefStmt(Stmt):
     type_param: Optional[str] = None
     type_whitelist: List[str] = field(default_factory=list)
     is_async: bool = False
+    # 自定义中缀运算符定义：operator 是源码里的运算符，例如 '@' / '?:'；
+    # name 是编译器内部使用的合法标识符（__pcrn_op_<hex>）。
+    operator: Optional[str] = None
+    operator_prio: Optional[int] = None
+    operator_assoc: Optional[str] = None
     line: int = 0
     col: int = 0
 
@@ -447,6 +476,8 @@ class ImportStmt(Stmt):
     module: str
     alias: Optional[str]
     names: List[tuple]
+    # from module import *
+    wildcard: bool = False
     line: int = 0
     col: int = 0
 
@@ -552,6 +583,9 @@ class DllFuncDecl:
     params: List[dict]      # {'name', 'type', 'modifier'}
     return_type: Optional[str] = None
     visibility: Optional[str] = None
+    # cpcrn 模块导入时，pcrn 侧可见名（name）可以和 DLL 导出名不同，
+    # 例如 import foo 后调用 foo_add，而原生导出符号是 add。
+    export_name: Optional[str] = None
     line: int = 0
     col: int = 0
 
@@ -581,6 +615,8 @@ class Program:
     # 泛型模板：name -> [FuncDefStmt, ...]（不进 body，编译期按实参类型特化；
     # 同名泛型按白名单/重载决议，可以有多个模板）
     generic_templates: dict = field(default_factory=dict)
+    # 自定义中缀运算符：operator -> {name, prio, assoc, line, col}
+    custom_operators: dict = field(default_factory=dict)
 
 
 def contains_yield(node):

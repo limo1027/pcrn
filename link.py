@@ -833,6 +833,168 @@ def merge_objects(modules, entry_name=None, exports=None, dll=False):
     }
 
 # ============================================================
+# cpcrn raw executable image（无 PE/ELF 头）
+# ============================================================
+
+def _raw_import_library(asm, sym, platform):
+    if platform == 'windows':
+        try:
+            return _library_for(asm, sym)
+        except NotImplementedError:
+            return 'kernel32.dll'
+    # Linux 运行时/平台层的外部符号来自 libc 与 libm。
+    if sym == 'sqrt':
+        return 'libm.so.6'
+    return 'libc.so.6'
+
+
+def build_raw_image(asm, export_pairs=None, platform='windows'):
+    """把 merge_objects() 的结果变成可直接映射进可执行内存的原始映像。
+
+    - 返回值 (prefix, info)：prefix 是“代码 + 对齐 + 已初始化数据前缀”，
+      文件从第 0 字节起就是机器码；info 描述内存大小、导入表、重定位和导出
+      符号偏移，供 cpcrn 清单元数据与内存加载器使用。
+    - 所有地址都按 image base = 0 预先计算；需要 image base 的绝对地址
+      （addr64）和外部导入指针以重定位记录交给加载器回填。
+    - 不生成 DOS/PE/ELF 头。代码段末尾追加 `jmp qword ptr [rip+slot]`
+      跳板，导入槽放在完整 data 之后（BSS 尾部，加载时为零）。
+    """
+    code = bytearray(asm.get('code', b''))
+    data = bytearray(asm.get('data', b''))
+    data_raw_size = min(asm.get('data_raw_size', len(data)), len(data))
+    data_labels = asm.get('data_labels', {})
+    code_symbols = asm.get('symbols', {})
+    code_labels = asm.get('labels', {})
+    externs = list(asm.get('externs', []))
+    relocs = list(asm.get('relocs', []))
+    import_index = {sym: i for i, sym in enumerate(externs)}
+
+    thunk_syms = []
+    for sec, pos, sym, kind, tail, addend in relocs:
+        if kind in ('rel32_thunk', 'rel32_iat') and sym not in import_index:
+            raise NotImplementedError(f'unresolved external symbol: {sym}')
+        if kind == 'rel32_thunk' and sym not in thunk_syms:
+            thunk_syms.append(sym)
+
+    # 跳板：jmp qword ptr [rip+disp32]
+    thunk_offsets = {}
+    for sym in thunk_syms:
+        thunk_offsets[sym] = len(code)
+        code.extend(b'\xFF\x25\x00\x00\x00\x00')
+
+    # 导入槽放在 data 的完整内存布局（含 BSS）之后。
+    slot_base = (len(data) + 7) & ~7
+    data_start = (len(code) + 15) & ~15
+    memory_size = data_start + slot_base + 8 * len(externs)
+
+    def defined_offset(name):
+        if name in data_labels:
+            return data_start + data_labels[name]
+        if name in code_symbols:
+            return code_symbols[name]
+        if name in code_labels:
+            return code_labels[name]
+        raise NotImplementedError(f'unresolved symbol in cpcrn image: {name}')
+
+    def slot_offset(sym):
+        return data_start + slot_base + 8 * import_index[sym]
+
+    # 回填跳板目标（槽地址不依赖加载基址）
+    for sym in thunk_syms:
+        off = thunk_offsets[sym]
+        disp = slot_offset(sym) - (off + 6)
+        struct.pack_into('<i', code, off + 2, disp)
+
+    raw_relocs = []
+    for sec, pos, sym, kind, tail, addend in relocs:
+        buf = code if sec == 'code' else data
+        site = pos if sec == 'code' else data_start + pos
+        if kind == 'rel32':
+            target = defined_offset(sym)
+            struct.pack_into('<i', buf, pos,
+                             target - (site + 4 + tail) + addend)
+        elif kind == 'rel32_thunk':
+            target = thunk_offsets[sym]
+            struct.pack_into('<i', buf, pos,
+                             target - (site + 4 + tail) + addend)
+        elif kind == 'rel32_iat':
+            target = slot_offset(sym)
+            struct.pack_into('<i', buf, pos,
+                             target - (site + 4 + tail) + addend)
+        elif kind == 'addr64':
+            raw_relocs.append({
+                'offset': site, 'kind': 'base64',
+                'target': defined_offset(sym), 'addend': addend})
+        elif kind == 'addr64_iat':
+            raw_relocs.append({
+                'offset': site, 'kind': 'base64',
+                'target': slot_offset(sym), 'addend': addend})
+        elif kind == 'addr64_ext':
+            raw_relocs.append({
+                'offset': site, 'kind': 'import64',
+                'import': import_index[sym], 'addend': addend})
+        elif kind == 'addr32nb':
+            struct.pack_into('<I', buf, pos,
+                             (defined_offset(sym) + addend) & 0xFFFFFFFF)
+        elif kind == 'addr32nb_iat':
+            struct.pack_into('<I', buf, pos,
+                             (slot_offset(sym) + addend) & 0xFFFFFFFF)
+        elif kind in ('addr32', 'addr32_iat'):
+            target = (defined_offset(sym) if kind == 'addr32'
+                      else slot_offset(sym))
+            raw_relocs.append({
+                'offset': site, 'kind': 'addr32',
+                'target': target, 'addend': addend})
+        elif kind in ('addr32_ext', 'addr32_iat_ext'):
+            raw_relocs.append({
+                'offset': site, 'kind': 'import32',
+                'import': import_index[sym], 'addend': addend})
+        else:
+            raise NotImplementedError(
+                f'unsupported relocation in cpcrn raw image: {kind}')
+
+    # 每个外部符号一个指针槽；加载器解析后写入。
+    for sym in externs:
+        raw_relocs.append({
+            'offset': slot_offset(sym), 'kind': 'import64',
+            'import': import_index[sym], 'addend': 0})
+
+    imports = [{
+        'name': sym,
+        'library': _raw_import_library(asm, sym, platform),
+    } for sym in externs]
+
+    exports = []
+    for public, wrapper in (export_pairs or []):
+        if wrapper in code_symbols:
+            off = code_symbols[wrapper]
+        elif wrapper in code_labels:
+            off = code_labels[wrapper]
+        else:
+            raise NotImplementedError(
+                f'cpcrn export symbol not found: {wrapper}')
+        exports.append({'name': public, 'offset': off})
+
+    prefix = (bytes(code) + b'\x00' * (data_start - len(code))
+              + bytes(data[:data_raw_size]))
+    info = {
+        'platform': platform,
+        'arch': 'x86_64',
+        'image_size': memory_size,
+        'file_image_size': len(prefix),
+        'code_size': len(code),
+        'data_offset': data_start,
+        'data_size': len(data),
+        'data_raw_size': data_raw_size,
+        'import_slots': slot_base,
+        'exports': exports,
+        'imports': imports,
+        'relocs': raw_relocs,
+    }
+    return prefix, info
+
+
+# ============================================================
 # PE 写出
 # ============================================================
 

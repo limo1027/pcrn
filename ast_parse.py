@@ -14,20 +14,43 @@ from class_and_vars import (
     RangeExpr, IfExpr, Attribute, Subscript, IsCheck, AddressOf,
     Variable, Starred, CodeLiteral, YieldExpr, AwaitExpr,
     # 值
-    NULL, UNKNOWN, BUILTIN_TYPES
+    NULL, UNKNOWN, BUILTIN_TYPES,
+    BINARY_PRECEDENCE, BUILTIN_OPERATORS, DEFAULT_OPERATOR_PRIORITY,
+    operator_internal_name,
 )
 
 from errors import ParseError
 
 
 class Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, extra_operators=None):
         self.tokens = tokens
         self.pos = 0
         self.n = len(tokens)
         self._prev_line = 0
         # 泛型模板：name -> FuncDefStmt（不进 Program.body，见 Program）
         self.generic_templates = {}
+        # 自定义中缀运算符：operator -> {name, prio, line, col}
+        self.custom_operators = {}
+        self._max_operator_len = 0
+        # import 进来的源码模块定义的运算符（全局可用，不按模块前缀改名）。
+        if extra_operators:
+            for op, info in extra_operators.items():
+                if op in BUILTIN_OPERATORS:
+                    continue
+                self.custom_operators[op] = dict(info)
+                self._max_operator_len = max(self._max_operator_len, len(op))
+        # 运算符函数只允许定义在文件顶层。
+        self.function_depth = 0
+        self.class_depth = 0
+        # 先扫描一遍运算符定义，让同行/后文（以及优先级）都能参与表达式解析。
+        self._predeclare_operators()
+        # 为兼容已有语义：prio 10 出现“左结合”的自定义运算符时，
+        # 内建 ** 也和它们同层左结合；否则 ** 保持 Python 的右结合。
+        self._level10_custom_left = any(
+            info.get('prio') == 10
+            and info.get('assoc', 'left') != 'right'
+            for info in self.custom_operators.values())
 
     # ---------- 基础工具 ----------
 
@@ -80,6 +103,208 @@ class Parser:
         tok = self.current()
         return bool(tok and tok.value == value)
 
+    # ---------- 自定义运算符：扫描 / 优先级辅助 ----------
+
+    @staticmethod
+    def _tokens_touch(left, right):
+        """right 是否紧跟在 left 后面（同一行且中间没有空白）。"""
+        return (left is not None and right is not None
+                and left.line == right.line
+                and right.col == left.col + len(str(left.value)))
+
+    @staticmethod
+    def _scan_priority_tokens(tokens, idx):
+        """尝试读取 [prio N] 或 [prio N; left|right]。
+
+        返回 (prio, assoc, next_idx, recognized)。
+        recognized 为 False：这里根本不是 [prio ... 形状
+        recognized 为 True 且 prio/assoc 为 None：形状像但值非法，由调用方报错
+        prio 是整数（可带 +/-），assoc 是 'left'/'right'（默认 'left'）
+        """
+        n = len(tokens)
+        if not (idx < n and tokens[idx].type == 'SYMBOL'
+                and tokens[idx].value == '['):
+            return None, None, idx, False
+        if not (idx + 1 < n and tokens[idx + 1].type == 'IDENTIFIER'
+                and tokens[idx + 1].value == 'prio'):
+            return None, None, idx, False
+
+        j = idx + 2
+        sign = 1
+        if j < n and tokens[j].type == 'SYMBOL' and tokens[j].value in ('+', '-'):
+            if tokens[j].value == '-':
+                sign = -1
+            j += 1
+        if not (j < n and tokens[j].type == 'INT'):
+            return None, None, idx, True
+        prio = sign * int(tokens[j].value)
+        j += 1
+
+        assoc = 'left'
+        if j < n and tokens[j].type == 'SYMBOL' and tokens[j].value == ';':
+            j += 1
+            if not (j < n and tokens[j].type == 'IDENTIFIER'
+                    and tokens[j].value in ('left', 'right')):
+                return None, None, idx, True
+            assoc = tokens[j].value
+            j += 1
+
+        if not (j < n and tokens[j].type == 'SYMBOL' and tokens[j].value == ']'):
+            return None, None, idx, True
+        return prio, assoc, j + 1, True
+
+    def _parse_priority(self):
+        """解析可选的 [prio N] / [prio N; left|right]；不完整时报错。
+
+        返回 (prio, assoc) 或 None。
+        """
+        value, assoc, new_pos, recognized = self._scan_priority_tokens(
+            self.tokens, self.pos)
+        if not recognized:
+            return None
+        if value is None or assoc is None:
+            self.error("Custom operator priority must be "
+                       "[prio <integer>] or [prio <integer>; left|right]",
+                       self.current())
+        self.pos = new_pos
+        return value, assoc
+
+    @staticmethod
+    def _matching_paren(tokens, idx):
+        """idx 处是 '('，返回匹配的 ')' 下标；找不到返回 None。"""
+        if not (idx < len(tokens) and tokens[idx].value == '('):
+            return None
+        depth = 0
+        for j in range(idx, len(tokens)):
+            if tokens[j].value == '(':
+                depth += 1
+            elif tokens[j].value == ')':
+                depth -= 1
+                if depth == 0:
+                    return j
+        return None
+
+    def _remember_operator(self, op, prio, assoc='left', line=0, col=0):
+        if op in BUILTIN_OPERATORS:
+            return
+        info = self.custom_operators.get(op)
+        if info is None:
+            self.custom_operators[op] = {
+                'name': operator_internal_name(op),
+                'prio': prio,
+                'assoc': assoc,
+                'line': line,
+                'col': col,
+            }
+            self._max_operator_len = max(self._max_operator_len, len(op))
+        elif info['prio'] != prio \
+                or info.get('assoc', 'left') != assoc:
+            # 真正的冲突由 parse_function 在定义处报错；预扫描保留第一次的值，
+            # 这样表达式解析仍有一个确定的优先级可用。
+            info['conflict'] = True
+
+    def _predeclare_operators(self):
+        """预扫描 `def (a) OP (b) ...` 头，收集全部自定义运算符及优先级。"""
+        tokens = self.tokens
+        n = len(tokens)
+
+        def priority_at(k):
+            p, a, kk, ok = self._scan_priority_tokens(tokens, k)
+            if not ok:
+                return None, k, False
+            if p is None or a is None:
+                # 形状像 [prio ...] 但值非法：交给正式解析报错。
+                return None, k, True
+            return (p, a), kk, True
+
+        i = 0
+        while i < n:
+            tok = tokens[i]
+            if not (tok.type == 'KEYWORD' and tok.value == 'def'):
+                i += 1
+                continue
+            j = i + 1
+            prio = None
+            assoc = None
+            got, jj, ok = priority_at(j)
+            if ok:
+                if got is None:
+                    i += 1
+                    continue
+                prio, assoc = got
+                j = jj
+            if not (j < n and tokens[j].value == '('):
+                i += 1
+                continue
+            left_close = self._matching_paren(tokens, j)
+            if left_close is None:
+                i += 1
+                continue
+            j = left_close + 1
+            got, jj, ok = priority_at(j)
+            if ok:
+                if got is None:
+                    i += 1
+                    continue
+                if prio is None:
+                    prio, assoc = got
+                j = jj
+
+            op_start = j
+            parts = []
+            prev = None
+            while j < n:
+                part = tokens[j]
+                if part.type != 'SYMBOL' or part.value in ('(', '['):
+                    break
+                if prev is not None and not self._tokens_touch(prev, part):
+                    break
+                parts.append(part.value)
+                prev = part
+                j += 1
+            if not parts:
+                i += 1
+                continue
+            got, jj, ok = priority_at(j)
+            if ok:
+                if got is None:
+                    i += 1
+                    continue
+                if prio is None:
+                    prio, assoc = got
+                j = jj
+            if not (j < n and tokens[j].value == '('):
+                i += 1
+                continue
+            right_close = self._matching_paren(tokens, j)
+            if right_close is None:
+                i += 1
+                continue
+            # 优先级也可以写在整个参数表之后（或返回类型之后）。
+            k = right_close + 1
+            got, kk, ok = priority_at(k)
+            if ok:
+                if got is None:
+                    i += 1
+                    continue
+                if prio is None:
+                    prio, assoc = got
+                k = kk
+            if k < n and tokens[k].value == '->':
+                k += 1
+                if k < n and tokens[k].type in ('IDENTIFIER', 'TYPE', 'KEYWORD'):
+                    k += 1
+                    got, kk, ok = priority_at(k)
+                    if ok and got is not None and prio is None:
+                        prio, assoc = got
+            if prio is None:
+                prio = DEFAULT_OPERATOR_PRIORITY
+                assoc = 'left'
+            self._remember_operator(
+                ''.join(parts), prio, assoc,
+                tokens[op_start].line, tokens[op_start].col)
+            i += 1
+
     # ---------- 入口 ----------
 
     def parse(self):
@@ -110,7 +335,8 @@ class Parser:
             # 跳过语句后的分号（一个或多个）
             while self.match('SYMBOL', ';'):
                 self.advance()
-        return Program(stmts, self.generic_templates)
+        return Program(stmts, self.generic_templates,
+                       dict(self.custom_operators))
 
     # ---------- 语句 ----------
 
@@ -127,7 +353,8 @@ class Parser:
             self.advance()
             inner = self.parse_statement()
             if inner is None:
-                self.error("Missing declaration after public/private modifier", tok)
+                self.error(
+                    "Missing declaration after public/private modifier", tok)
             if hasattr(inner, 'visibility'):
                 inner.visibility = vis
                 return inner
@@ -280,10 +507,12 @@ class Parser:
 
             stars = [t for t in targets if t.is_star]
             if len(stars) > 1:
-                self.error("*name can appear only once in unpacking assignment", start)
+                self.error(
+                    "*name can appear only once in unpacking assignment", start)
             names = [t.name for t in targets]
             if len(set(names)) != len(names):
-                self.error("Duplicate variable names in unpacking assignment", start)
+                self.error(
+                    "Duplicate variable names in unpacking assignment", start)
             return UnpackAssignStmt(targets, value,
                                     line=start.line, col=start.col)
         except ParseError:
@@ -528,6 +757,17 @@ class Parser:
     def parse_function(self, is_async=False):
         start = self.current()
         self.expect('KEYWORD', 'def')
+        # 运算符函数：def (a) @ (b): ... end
+        # [prio N] / [prio N; right] 可以写在 def 后、参数组后、
+        # 运算符后、返回类型后。
+        initial_priority = self._parse_priority()
+        if self.match('SYMBOL', '('):
+            if is_async:
+                self.error("async operator functions are not supported", start)
+            return self.parse_operator_function(start, initial_priority)
+        if initial_priority is not None:
+            self.error("[prio N] is only allowed on custom operator definitions",
+                       start)
         type_param, type_whitelist = self._parse_type_param_prefix()
         if is_async and type_param is not None:
             self.error("async generic functions are not supported", start)
@@ -625,10 +865,14 @@ class Parser:
         self.expect('SYMBOL', ':')
 
         body = []
-        while not self.match('KEYWORD', 'end') and not self.match('EOF'):
-            stmt = self.parse_statement()
-            if stmt is not None:
-                body.append(stmt)
+        self.function_depth += 1
+        try:
+            while not self.match('KEYWORD', 'end') and not self.match('EOF'):
+                stmt = self.parse_statement()
+                if stmt is not None:
+                    body.append(stmt)
+        finally:
+            self.function_depth -= 1
         self.expect('KEYWORD', 'end')
 
         return FuncDefStmt(
@@ -646,6 +890,163 @@ class Parser:
             type_param=type_param,
             type_whitelist=type_whitelist,
             is_async=is_async,
+            line=start.line,
+            col=start.col,
+        )
+
+    def _parse_operator_param_group(self, side):
+        """解析运算符函数的一侧参数：`(int a)` / `(a)`，必须恰好一个。"""
+        self.expect('SYMBOL', '(')
+        if self.match('SYMBOL', ')'):
+            self.error(
+                f"Operator function requires exactly one {side} parameter in (...)",
+                self.current())
+        if self.match('SYMBOL', '*') or self.match('SYMBOL', '**'):
+            self.error(
+                "Operator functions do not support *args / **kwargs",
+                self.current())
+        ptype = None
+        nxt = self.current()
+        if nxt and (nxt.type in ('IDENTIFIER', 'TYPE')
+                    or (nxt.type == 'KEYWORD' and nxt.value in BUILTIN_TYPES)):
+            peek_tok = self.peek()
+            if peek_tok and peek_tok.type == 'IDENTIFIER':
+                ptype = self.advance().value
+        pname = self.expect('IDENTIFIER').value
+        default = None
+        if self.match('SYMBOL', '='):
+            self.advance()
+            default = self.parse_expr()
+        if not self.match('SYMBOL', ')'):
+            self.error(
+                "Operator function must have exactly one parameter in each (...) group",
+                self.current())
+        self.advance()
+        return {'name': pname, 'type': ptype, 'default': default}
+
+    def parse_operator_function(self, start, initial_priority=None):
+        """解析 `def (a) OP (b): ... end` / `def (a) OP (b) -> T <- expr`。"""
+        if self.function_depth > 0 or self.class_depth > 0:
+            self.error(
+                "Custom operator functions can only be defined at top level",
+                start)
+
+        def take_prio():
+            found = self._parse_priority()
+            if found is not None:
+                value, value_assoc = found
+                nonlocal prio, assoc
+                if prio is not None and (
+                        prio != value
+                        or (assoc is not None and assoc != value_assoc)):
+                    self.error(
+                        "Conflicting [prio ...] values on one operator definition",
+                        start)
+                prio = value
+                assoc = value_assoc
+
+        if initial_priority is None:
+            prio, assoc = None, None
+        else:
+            prio, assoc = initial_priority
+        left_param = self._parse_operator_param_group('left')
+        take_prio()
+
+        op_start = self.current()
+        parts = []
+        prev = None
+        while True:
+            tok = self.current()
+            if tok is None or tok.type != 'SYMBOL' or tok.value in ('(', '['):
+                break
+            if prev is not None and not self._tokens_touch(prev, tok):
+                break
+            parts.append(tok.value)
+            prev = self.advance()
+        if not parts:
+            self.error(
+                "Expected an operator between the two parameter groups", op_start)
+        op = ''.join(parts)
+        if op in BUILTIN_OPERATORS:
+            self.error(f"Cannot redefine built-in operator '{op}'", op_start)
+        take_prio()
+
+        right_param = self._parse_operator_param_group('right')
+        take_prio()
+        if left_param['name'] == right_param['name']:
+            self.error(
+                f"Duplicate parameter name '{left_param['name']}' in operator function",
+                start)
+        params = [left_param, right_param]
+        defaults = {}
+        for p in params:
+            if p['default'] is not None:
+                defaults[p['name']] = p['default']
+
+        return_type = None
+        if self.match('SYMBOL', '->'):
+            self.advance()
+            rt = self.current()
+            if rt and rt.type in ('IDENTIFIER', 'TYPE', 'KEYWORD'):
+                return_type = self.advance().value
+            else:
+                self.error("Expected return type", rt)
+        take_prio()
+
+        if prio is None:
+            prio = DEFAULT_OPERATOR_PRIORITY
+            assoc = 'left'
+        existing = self.custom_operators.get(op)
+        if existing is not None:
+            if existing['prio'] != prio:
+                self.error(
+                    f"Operator '{op}' is already defined with priority "
+                    f"{existing['prio']}", start)
+            if existing.get('assoc', 'left') != assoc:
+                self.error(
+                    f"Operator '{op}' is already defined with associativity "
+                    f"'{existing.get('assoc', 'left')}'", start)
+        if existing is None:
+            self._remember_operator(op, prio, assoc,
+                                    op_start.line, op_start.col)
+
+        if self.match('SYMBOL', ':'):
+            self.advance()
+            body = []
+            self.function_depth += 1
+            try:
+                while not self.match('KEYWORD', 'end') and not self.match('EOF'):
+                    stmt = self.parse_statement()
+                    if stmt is not None:
+                        body.append(stmt)
+            finally:
+                self.function_depth -= 1
+            self.expect('KEYWORD', 'end')
+            is_single_line = False
+        elif self.match('SYMBOL', '<-'):
+            self.advance()
+            body_expr = self.parse_expr()
+            body = [ReturnStmt(body_expr, line=body_expr.line,
+                               col=body_expr.col)]
+            is_single_line = True
+        else:
+            self.error("Expected ':' or '<-' after operator function header",
+                       self.current())
+
+        return FuncDefStmt(
+            name=operator_internal_name(op),
+            params=params,
+            varargs=None,
+            varargs_type=None,
+            kwargs=None,
+            kwargs_type=None,
+            defaults=defaults,
+            body=body,
+            is_single_line=is_single_line,
+            return_type=return_type,
+            operator=op,
+            operator_prio=prio,
+            operator_assoc=assoc,
             line=start.line,
             col=start.col,
         )
@@ -669,12 +1070,14 @@ class Parser:
         while not self.match('SYMBOL', ']'):
             tok = self.current()
             if not self._is_type_token(tok):
-                self.error("Generic whitelist requires a type name (e.g. int / float / class name)", tok)
+                self.error(
+                    "Generic whitelist requires a type name (e.g. int / float / class name)", tok)
             if tok.value in ('any', 'unknown', 'none', 'null'):
                 self.error(f"Generic whitelist cannot use '{tok.value}' (must be a concrete type)",
                            tok)
             if tok.value in whitelist:
-                self.error(f"Generic whitelist contains duplicate '{tok.value}'", tok)
+                self.error(
+                    f"Generic whitelist contains duplicate '{tok.value}'", tok)
             whitelist.append(self.advance().value)
             if self.match('SYMBOL', ','):
                 self.advance()
@@ -784,10 +1187,14 @@ class Parser:
             self.expect('SYMBOL', ')')
         self.expect('SYMBOL', ':')
         body = []
-        while not self.match('KEYWORD', 'end') and not self.match('EOF'):
-            stmt = self.parse_statement()
-            if stmt is not None:
-                body.append(stmt)
+        self.class_depth += 1
+        try:
+            while not self.match('KEYWORD', 'end') and not self.match('EOF'):
+                stmt = self.parse_statement()
+                if stmt is not None:
+                    body.append(stmt)
+        finally:
+            self.class_depth -= 1
         self.expect('KEYWORD', 'end')
         return ClassDefStmt(name.value, bases, body,
                             line=start.line, col=start.col)
@@ -896,7 +1303,12 @@ class Parser:
     def parse_import(self):
         start = self.current()
         self.expect('KEYWORD', 'import')
-        module = self.expect('IDENTIFIER').value
+        parts = [self.expect('IDENTIFIER').value]
+        while self.match('SYMBOL', '.') and self.peek() \
+                and self.peek().type == 'IDENTIFIER':
+            self.advance()
+            parts.append(self.expect('IDENTIFIER').value)
+        module = '.'.join(parts)
         alias = None
         if self.match('KEYWORD', 'as'):
             self.advance()
@@ -913,6 +1325,10 @@ class Parser:
             parts.append(self.expect('IDENTIFIER').value)
         module = ''.join(parts)
         self.expect('KEYWORD', 'import')
+        if self.match('SYMBOL', '*'):
+            self.advance()
+            return ImportStmt(module, None, [], line=start.line,
+                              col=start.col, wildcard=True)
         names = []
         while True:
             name = self.expect('IDENTIFIER').value
@@ -1087,7 +1503,8 @@ class Parser:
             return {'True': True, 'False': False,
                     'true': True, 'false': False,
                     'none': None, 'null': NULL}[tok.value]
-        self.error("case must be followed by a literal, a type, `_`, or multiple values", tok)
+        self.error(
+            "case must be followed by a literal, a type, `_`, or multiple values", tok)
 
     def parse_using(self):
         start = self.current()
@@ -1107,6 +1524,8 @@ class Parser:
             self.advance()
             name = self.expect('IDENTIFIER').value
         func = self.parse_function()
+        if func.operator:
+            self.error("Custom operator functions cannot be decorated", start)
         return DecoratorStmt(target, name, func.body,
                              line=start.line, col=start.col, func=func)
 
@@ -1180,7 +1599,7 @@ class Parser:
     def parse_assignment(self):
         if self.match('KEYWORD', 'yield'):
             return self.parse_yield()
-        left = self.parse_or_expr()
+        left = self.parse_binary_expr(-float('inf'))
 
         if self.match('SYMBOL', '<-'):
             op_tok = self.advance()
@@ -1188,7 +1607,8 @@ class Parser:
             if isinstance(left, (Variable, Attribute, Subscript)):
                 return Assign(left, right, is_ref=False,
                               line=op_tok.line, col=op_tok.col)
-            self.error("Assignment target must be a variable or attribute", op_tok)
+            self.error(
+                "Assignment target must be a variable or attribute", op_tok)
 
         if self.match('SYMBOL', '<->'):
             op_tok = self.advance()
@@ -1200,37 +1620,80 @@ class Parser:
 
         return left
 
-    def parse_or_expr(self):
-        left = self.parse_and_expr()
-        while self.match('KEYWORD', 'or') and self._same_line():
-            op = self.advance()
-            right = self.parse_and_expr()
-            left = Binary(left, 'or', right, line=op.line, col=op.col)
-        return left
+    # ---------- 按优先级解析中缀运算 ----------
 
-    def parse_and_expr(self):
-        left = self.parse_compare_expr()
-        while self.match('KEYWORD', 'and') and self._same_line():
-            op = self.advance()
-            right = self.parse_compare_expr()
-            left = Binary(left, 'and', right, line=op.line, col=op.col)
-        return left
+    def _match_custom_operator(self):
+        """当前 token 起是否是一个已注册的自定义运算符（最长匹配）。
 
-    def parse_compare_expr(self):
-        left = self.parse_bor_expr()
-        ops = {'=', '==', '!=', '<', '>', '<=', '>='}
-        while self._same_line():
-            tok = self.current()
-            if tok is None:
+        词法层会把 '?:' 切成 '?' + ':'，把 '@+' 切成 '@' + '+'；
+        这里只接受源码中紧挨着（同一行、无空白）的符号序列。
+        """
+        if not self.custom_operators:
+            return None
+        tokens = self.tokens
+        s = ''
+        prev = None
+        j = self.pos
+        best = None
+        while j < self.n:
+            tok = tokens[j]
+            if tok.type != 'SYMBOL':
                 break
-            if tok.type == 'SYMBOL' and tok.value in ops:
-                op = self.advance()
-                right = self.parse_bor_expr()
-                left = Binary(left, op.value, right, line=op.line, col=op.col)
-                continue
-            # x is Type / x is not Type：isinstance 语义，优先级和 == 同级
-            if tok.type == 'KEYWORD' and tok.value == 'is':
-                op = self.advance()
+            if prev is not None and not self._tokens_touch(prev, tok):
+                break
+            s += tok.value
+            if s in self.custom_operators:
+                best = (s, j - self.pos + 1)
+            if len(s) >= self._max_operator_len:
+                break
+            prev = tok
+            j += 1
+        return best
+
+    def _peek_infix_operator(self):
+        """返回 (operator, lbp, token_count, is_is, assoc)，没有时返回 None。"""
+        tok = self.current()
+        if tok is None or not self._same_line():
+            return None
+        custom = self._match_custom_operator()
+        if custom is not None:
+            op, count = custom
+            info = self.custom_operators[op]
+            return (op, info['prio'], count, False,
+                    info.get('assoc', 'left'))
+        if tok.type == 'KEYWORD':
+            if tok.value in ('or', 'and'):
+                return (tok.value, BINARY_PRECEDENCE[tok.value], 1, False,
+                        'left')
+            if tok.value == 'is':
+                return 'is', BINARY_PRECEDENCE['is'], 1, True, 'left'
+            return None
+        if tok.type == 'SYMBOL' and tok.value in BINARY_PRECEDENCE:
+            return (tok.value, BINARY_PRECEDENCE[tok.value], 1, False,
+                    'right' if tok.value == '**' else 'left')
+        return None
+
+    def parse_binary_expr(self, min_prec):
+        """Pratt 解析所有内建/自定义中缀运算符。
+
+        min_prec 是结合性边界：只有优先级严格大于 min_prec 的运算符才会
+        被当前层消费。右结合运算符用 lbp - 0.5 作为右边界；左结合用 lbp。
+        内建 ** 默认右结合；prio 10 出现左结合自定义运算符时，** 也按
+        同层左结合处理（保持旧行为）。
+        """
+        left = self.parse_unary_expr()
+        while True:
+            found = self._peek_infix_operator()
+            if found is None:
+                break
+            op, lbp, count, is_is, assoc = found
+            if lbp <= min_prec:
+                break
+            op_tok = self.current()
+            for _ in range(count):
+                self.advance()
+            if is_is:
+                # x is Type / x is not Type：isinstance 语义。
                 negate = False
                 if self.match('KEYWORD', 'not'):
                     self.advance()
@@ -1244,69 +1707,27 @@ class Parser:
                         name_tok)
                 self.advance()
                 left = IsCheck(left, name_tok.value, negate,
-                               line=op.line, col=op.col)
+                               line=op_tok.line, col=op_tok.col)
                 continue
-            break
+            if op == '**':
+                rbp = lbp if self._level10_custom_left else lbp - 0.5
+            elif assoc == 'right':
+                rbp = lbp - 0.5
+            else:
+                rbp = lbp
+            right = self.parse_binary_expr(rbp)
+            left = Binary(left, op, right,
+                          line=op_tok.line, col=op_tok.col)
         return left
 
-    def parse_bor_expr(self):
-        left = self.parse_bxor_expr()
-        while self.match('SYMBOL', '|') and self._same_line():
-            op = self.advance()
-            right = self.parse_bxor_expr()
-            left = Binary(left, '|', right, line=op.line, col=op.col)
-        return left
+    # 兼容旧调用点（parse_range 的终点/步长等）：
+    # 解析全部层级的表达式。
+    def parse_or_expr(self):
+        return self.parse_binary_expr(-float('inf'))
 
-    def parse_bxor_expr(self):
-        left = self.parse_band_expr()
-        while self.match('SYMBOL', '^') and self._same_line():
-            op = self.advance()
-            right = self.parse_band_expr()
-            left = Binary(left, '^', right, line=op.line, col=op.col)
-        return left
-
-    def parse_band_expr(self):
-        left = self.parse_shift_expr()
-        while self.match('SYMBOL', '&') and self._same_line():
-            op = self.advance()
-            right = self.parse_shift_expr()
-            left = Binary(left, '&', right, line=op.line, col=op.col)
-        return left
-
-    def parse_shift_expr(self):
-        left = self.parse_add_expr()
-        while self.match('SYMBOL') and self.current().value in ('<<', '>>') \
-                and self._same_line():
-            op = self.advance()
-            right = self.parse_add_expr()
-            left = Binary(left, op.value, right, line=op.line, col=op.col)
-        return left
-
-    def parse_add_expr(self):
-        left = self.parse_mul_expr()
-        while self.match('SYMBOL') and self.current().value in ('+', '-') \
-                and self._same_line():
-            op = self.advance()
-            right = self.parse_mul_expr()
-            left = Binary(left, op.value, right, line=op.line, col=op.col)
-        return left
-
+    # 只解析比加减更紧的层次（* / % ** 和 prio > 8 的自定义运算符）。
     def parse_mul_expr(self):
-        left = self.parse_pow_expr()
-        while self.match('SYMBOL') and self.current().value in ('*', '/', '//', '%') \
-                and self._same_line():
-            op = self.advance()
-            right = self.parse_pow_expr()
-            left = Binary(left, op.value, right, line=op.line, col=op.col)
-        return left
-
-    def parse_pow_expr(self):
-        left = self.parse_unary_expr()
-        if self.match('SYMBOL', '**') and self._same_line():
-            op = self.advance()
-            right = self.parse_unary_expr()
-            return Binary(left, '**', right, line=op.line, col=op.col)
-        return left
+        return self.parse_binary_expr(8)
 
     def parse_unary_expr(self):
         tok = self.current()
@@ -1427,10 +1848,15 @@ class Parser:
             elif kind == 'expr':
                 sub_tokens = split_token(content)
                 sub_parser = Parser(sub_tokens)
+                # ${a @ b} 里的自定义运算符沿用外层源码的注册表。
+                sub_parser.custom_operators = self.custom_operators
+                sub_parser._max_operator_len = self._max_operator_len
+                sub_parser._level10_custom_left = self._level10_custom_left
                 try:
                     expr = sub_parser.parse_expr()
                 except ParseError as e:
-                    self.error(f"Interpolation expression syntax error: {e}", self.current())
+                    self.error(
+                        f"Interpolation expression syntax error: {e}", self.current())
                 parts.append(Call(
                     Variable('str', line=sline, col=scol),
                     [expr], [], line=sline, col=scol))

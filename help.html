@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pcrn 0.2.3 语法库</title>
+<title>PCRN 0.7.0 语法库</title>
 <style>
 :root {
   --bg:#fff; --fg:#1a1a1a; --muted:#6b7280; --border:#e5e7eb;
@@ -100,12 +100,12 @@ footer {
 <div class="topbar">
   <input id="search" type="search" placeholder="搜索章节 / 小节 / 关键字…">
 </div>
-<header class="hero"><h1>pcrn 0.2.3</h1><p class="tagline">Readable Native, Python and C · 简单，兼容，极致</p><p class="sub">完整语法库</p></header><h2 id="ch1">一、 变量定义</h2><h3>变量定义</h3><pre><code>- a &lt;- 7                 (自动推断类型)
+<header class="hero"><h1>PCRN 0.7.0</h1><p class="tagline">PCRN — Pythonic and Characteristic: Readable and Nippy.</p><p class="sub">读音 /ˈpiːsərn/ · 完整语法库</p></header><h2 id="ch1">一、 变量定义</h2><h3>变量定义</h3><pre><code>- a &lt;- 7                 (自动推断类型)
 - int x &lt;- 9             (显式声明类型)
 - int x &lt;- double b &lt;- 9 (链式声明, 自动类型转换)
 - a &lt;-&gt; b                (交换变量 a 和 b)
 - define any x           (仅声明，赋值为 null)
-- ref a &lt;- b             (已移除: pcrn 0.1.0 新内存模型起，静态检查报错
+- ref a &lt;- b             (已移除: 新内存模型起，静态检查报错
                           「ref 已移除」；请直接用 a &lt;- b 做深拷贝)
 - const MAX &lt;- 999       (常量声明, 修改会抛出 ConstChangingError)</code></pre><h2 id="ch2">二、 基础类型</h2><h3>标量型</h3><pre><code>  - int:     整数 (任意精度)
   - i64:     64位整数 (固定宽度, 溢出回绕)
@@ -278,7 +278,67 @@ def f(x):
     end
     inner()
 end</code></pre><h3>函数重载</h3><pre><code>6. 函数重载
-同名函数，如果参数类型不同，不会覆盖，而是重载。</code></pre><h3>有限泛型（Finite Generics）</h3><pre><code>7. 有限泛型（Finite Generics）
+同名函数，如果参数类型不同，不会覆盖，而是重载。</code></pre><h3>自定义中缀运算符</h3><pre><code>def (int a) @ (int b) -&gt; int:
+    return a * 10 + b
+end
+
+def (int a) ?: (int b) -&gt; int &lt;- (a)+(b)-(a)*(b)
+
+def (int a) &lt;!&gt; (int b) [prio 9; right] -&gt; int &lt;- a * 10 + b
+
+def (int a) |^ (int b) [prio 11] -&gt; int:
+    return a * 100 + b
+end
+
+print(2 @ 3)       # 23
+print(2 ?: 3)      # -1；?: 只是用户定义的普通运算符
+print(2 + 3 |^ 4)  # 306：prio 11 高于 +
+print(10 &lt;!&gt; 20 &lt;!&gt; 10)  # 310：right 右结合</code></pre><h3>自定义运算符规则</h3><pre><code>* 规则
+  - 只支持中缀：a OP b 等价于调用运算符函数 OP(a, b)；
+    不支持自定义前缀/后缀运算符。
+  - def 后紧跟两组 (...) 参数：def (左参) 运算符 (右参)。
+    每组恰好一个参数，可带类型或默认值；不支持 *args / **kwargs。
+  - 运算符名是左参数组后到右参数组前的连续符号，写什么就是什么，
+    不限制 Unicode 类别（@、?:、|^、⊕ 等都可以）。
+  - 运算符函数只能定义在顶层，不能是 async / 泛型，不能 public 导出。
+  - 不能重定义内建运算符或保留符号：+ - * / // % ** == != &lt; &lt;= &gt; &gt;=
+    | ^ &amp; &lt;&lt; &gt;&gt; and or not is 等。
+  - 调用：直接写 a OP b；运算符两侧可有空格，运算符自身不能拆开写空白
+    （a @+ b 是运算符 @+，a @ + b 不是）。
+  - 同名运算符可按参数类型重载；同一运算符的所有定义必须优先级和
+    结合性都相同。
+* 优先级（数字越大绑定越紧）：
+    or 0
+    and 1
+    == != is 2
+    &lt; &lt;= &gt; &gt;= 3
+    | 4
+    ^ 5
+    &amp; 6
+    &lt;&lt; &gt;&gt; 7
+    + - 8
+    * / // % 9
+    ** 10
+  - 优先级/结合性写法：[prio N]、[prio N; left]、[prio N; right]。
+    可写在 def 后、左参数后、运算符后、右参数后或返回类型后；
+    N 是任意整数（可为负）。
+  - 不写 [prio] 时默认优先级 8（与 + - 同级）、左结合。
+    left/right 决定同优先级运算符的链式结合方向：
+        10 &lt;!&gt; 20 &lt;!&gt; 10   # right：10 &lt;!&gt; (20 &lt;!&gt; 10)
+        10 @ 20 @ 10       # left ：(10 @ 20) @ 10
+  - 同优先级的自定义运算符用 left/right 明确方向；同一运算符的
+    重载必须使用相同的优先级与结合性，冲突会报错。
+  - 内建 ** 默认右结合。为兼容既有行为：prio 10 存在左结合的自定义
+    运算符时，内建 ** 也按左结合处理；否则 ** 保持右结合。自定义运算符
+    始终按自己的 left/right 结合。
+  - 例：@ 默认 8 时 2 + 3 @ 4 是 (2 + 3) @ 4；
+    |^ 为 prio 11 时 2 * 3 |^ 4 是 2 * (3 |^ 4)。
+* 模块
+  - 导入的源码模块中定义的运算符全局可用（import foo / from foo import x
+    都会带入），调用时不加模块前缀；优先级/结合性冲突会报错。
+  - 运算符定义会先被预扫描，所以同一文件里在 def 之前出现的函数体也能
+    按正确优先级解析并调用它。
+  - 解释器与 AOT 共用同一份内部函数调用降级，输出一致。</code></pre><h3>有限泛型（Finite Generics）</h3><pre><code>7. 有限泛型（Finite Generics）
 def T[int, float] max2(T a, T b) -&gt; T:
     if a &gt; b:
         return a
@@ -583,13 +643,77 @@ m_square(5)             # m 模块里的 square 函数，扁平名为 m_square
 
 # 方式三：从模块导入指定函数
 from math import square
-square(5)               # 直接使用，不加前缀</code></pre><h3>命名规则</h3><pre><code>* 命名规则
+square(5)               # 直接使用，不加前缀
+
+# 方式四：通配符导入（导入模块全部顶层函数/类，不加前缀）
+from math import *
+square(5)
+
+# 方式五：包（pkg/ 目录 + __init__）
+import pkg              # 执行 pkg/__init__.pcrn（或 __init__.cpcrn / __init__.py）
+pkg_helper(1)           # 包 __init__ 里的 helper -&gt; pkg_helper
+from pkg import helper  # 直接使用 helper
+from pkg import *       # 把包 __init__ 的成员全部无前缀引入
+from pkg.sub import run # 导入包内子模块 pkg/sub.pcrn；先执行 pkg/__init__</code></pre><h3>命名规则</h3><pre><code>* 命名规则
   - 模块内成员以「模块名_成员名」的扁平形式暴露到当前命名空间。
   - 不使用点号访问（没有 math.square 这种写法）。
   - 模块内的类同样遵循此规则：lib/py.pcrn 里的 class py，
     导入后以 py_py 的名字可见（模块名 py + 类名 py）。
+  - 点号路径模块的前缀把点号换成下划线：import pkg.sub 后为 pkg_sub_*；
+    也可以用 from pkg.sub import fn 无前缀导入指定函数。
+  - from 模块 import * 会把模块的顶层函数/类以原名引入，跳过以 `_` 开头的
+    名字和显式 `private def`；显式 from 导入仍可按名字导入 private 成员。
   - 命名约定「模块名_成员名」是文档建议，编译器只检查
-    目标名字是否存在。</code></pre><h2 id="ch10">十、 @@ 外部语言执行</h2><h3>语法</h3><pre><code>* 语法
+    目标名字是否存在。</code></pre><h3>包（Package）</h3><pre><code>pkg/
+    __init__.pcrn       # import pkg 时执行；也可放 __init__.cpcrn
+    sub.pcrn            # from pkg.sub import ...
+    util.pcrn</code></pre><h3>包规则</h3><pre><code>  - import pkg 先查目录包 pkg/__init__.pcrn；没有时再查 pkg/__init__.cpcrn；
+    若两者都没有但存在 pkg/__init__.py，也按 pcrn 源码解析（兼容层）。
+  - 没有目录包时再查扁平文件 pkg.pcrn / pkg.cpcrn。
+  - 包内子模块用点号或斜杠：from pkg.sub import fn、from pkg/sub import fn。
+  - 导入 pkg.sub 时会先内联执行父包 pkg/__init__，再导入 sub；
+    因此父包顶层初始化代码会执行。
+  - 没有 Python 式模块对象/命名空间：导入仍按现有「模块名_成员名」扁平
+    规则暴露；from pkg import * 引入包 __init__ 的成员（不含自动子模块）。
+  - cpcrn 包可把 __init__ 编译成 pkg/__init__.cpcrn；
+    AOT 宿主使用内嵌源码内联，解释器使用原始机器码内存加载。</code></pre><h3>cpcrn 预编译模块</h3><pre><code># 把 mathx.pcrn 编译成 mathx.cpcrn（原始机器码映像 + 清单，无 PE/ELF 头）
+python pcrn.py compile mathx.pcrn --target cpcrn --remove-output
+
+# 宿主无需 mathx.pcrn 源码：
+import mathx
+print(mathx_add(2, 3))          # 可见名 = 模块名_导出名
+
+import mathx as m
+print(m_add(2, 3))              # 别名前缀
+
+from mathx import add as plus
+print(plus(2, 3))               # 直接使用导出名/别名
+
+from mathx import *             # 通配符：add、greet 等全部导出名无前缀
+print(add(2, 3))</code></pre><h3>cpcrn 规则</h3><pre><code>* 规则
+  - cpcrn = compiled pcrn 原始可执行映像：文件第 0 字节就是 x86-64 机器码，
+    后面紧跟对齐的已初始化数据，再往后是 JSON 清单 + 长度 + PCRNRAW2。
+    没有 DOS/PE/ELF 头，不是系统 DLL/.so。
+  - 参数/返回值必须是 C ABI 类型
+    （int / i64 / i32 / float / double / bool / str / cstr / ptr / none）。
+  - public def 全部导出；未写 public/private、签名全部是 C ABI 类型且没有
+    重载/可变参数、不是生成器/async/运算符的顶层函数默认导出。
+  - 不导出 private def、类、全局变量、运算符函数；C ABI 不能重载。
+  - 模块顶层代码在第一次调用导出函数时执行一次。
+  - import 在项目根、lib/、源文件目录中查找 &lt;name&gt;.pcrn / &lt;name&gt;.cpcrn；
+    同一目录同时存在时选 mtime 较新的，相等时优先 .cpcrn。
+  - 解释器加载：申请可执行内存（Windows VirtualAlloc / Linux mmap），
+    复制映像，解析系统导入（LoadLibrary/GetProcAddress 或 dlopen/dlsym），
+    回填重定位（基址、导入指针、32 位地址），然后按导出偏移直接调用机器码。
+    不是通过 ctypes 把一个 PE/ELF 映射成动态库。
+  - 清单包含导出签名与代码偏移、内存/文件映像大小、导入表、重定位表、
+    目标平台/架构、源码哈希和可选的 source 内嵌源码。
+  - AOT 宿主：编译期把带内嵌源码的 cpcrn 按源码内联编进宿主（无需原 .pcrn）；
+    无内嵌源码的原始 cpcrn 只能由解释器在运行期加载。AOT 宿主本身已提前
+    生成机器码，不在运行时复制原始 cpcrn 映像。
+  - --no-dll 也会禁用解释器的 cpcrn 原始映像加载。
+  - 机器码按目标平台/架构生成；.cpcrn 不能跨平台使用（Windows x64 ≠ Linux x64，
+    因为系统调用/API 不同）。</code></pre><h2 id="ch10">十、 @@ 外部语言执行</h2><h3>语法</h3><pre><code>* 语法
   @@&lt;扁平类名&gt;(&lt;代码字符串&gt;)</code></pre><h3>脱糖规则</h3><pre><code>* 脱糖规则
   @@py_py(code)  →  py_py().__exec__(code)
   （目标类实现了 __asm__ 时例外，改为编译期内联，见下文）</code></pre><h3>语义</h3><pre><code>* 语义
@@ -882,11 +1006,12 @@ end</code></pre><h3>语义</h3><pre><code>* 语义
   - 函数找不到 → AttributeError
   - 调用失败 → OSError</code></pre><h3>安全</h3><pre><code>* 安全
   - REPL 默认允许 dll_import，可用 --no-dll 禁用。
-  - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python main.py compile test.pcrn --target asm    # 生成 .asm
-python main.py compile test.pcrn --target exe    # 生成 .exe
-python main.py compile test.pcrn --target dll    # 生成 .dll
-python main.py compile test.pcrn --target elf    # 生成 Linux x86-64 .elf
-python main.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code></pre><h3>--target asm</h3><pre><code>* --target asm
+  - AOT 编译时 dll_import 不影响链接，运行时解析。</code></pre><h2 id="ch18">十八、 编译目标 (target)</h2><pre><code>python pcrn.py compile test.pcrn --target asm    # 生成 .asm
+python pcrn.py compile test.pcrn --target exe    # 生成 .exe
+python pcrn.py compile test.pcrn --target dll    # 生成 .dll
+python pcrn.py compile test.pcrn --target cpcrn  # 生成 .cpcrn（原始机器码模块）
+python pcrn.py compile test.pcrn --target elf    # 生成 Linux x86-64 .elf
+python pcrn.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code></pre><h3>--target asm</h3><pre><code>* --target asm
   - 只生成 .asm，不汇编、不链接。</code></pre><h3>--target exe</h3><pre><code>* --target exe
   - 生成独立可执行文件，无 CRT，/ENTRY:startup。
   - main 是入口，`startup` 调 `main` 后 `ExitProcess`。</code></pre><h3>--target dll</h3><pre><code>* --target dll
@@ -900,7 +1025,19 @@ python main.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code
   - .dll 里的 dll_import 仍然可用（运行时 LoadLibrary）。
   - 无 CRT，/DLL /NOENTRY /NODEFAULTLIB。
   - 导出函数名不能重载（C ABI 没有重载）。
-  - 导出函数名不能和 dll_import 声明的函数名冲突。</code></pre><h3>--target elf</h3><pre><code>* --target elf
+  - 导出函数名不能和 dll_import 声明的函数名冲突。</code></pre><h3>--target cpcrn</h3><pre><code>* --target cpcrn
+  - 生成可直接被 pcrn import 的原始机器码模块（.cpcrn），无 PE/ELF 头。
+  - 文件 = 机器码 + 对齐 + 已初始化数据前缀 + JSON 清单 + 长度 + PCRNRAW2。
+  - 解释器加载器按当前平台申请可执行内存、复制映像、解析导入、回填重定位，
+    然后直接调用导出代码偏移；不使用系统动态库加载器。
+  - 导出函数参数/返回值规则与 --target dll / so 相同；除 public def 外，
+    签名兼容的普通顶层函数也默认导出（private def 不导出）。
+  - 可用 -o 指定输出名；--remove-output 清理 .asm/.obj/.o/.pcrnc，
+    保留最终 .cpcrn。
+  - 清单附带可选的 source 内嵌源码；AOT 宿主在编译期用内嵌源码内联编译，
+    解释器则在运行期加载原始机器码。无内嵌源码的 cpcrn 只支持解释器加载。
+  - 机器码按平台/架构生成，不能跨平台使用。
+  - 详见第九章「cpcrn 预编译模块」。</code></pre><h3>--target elf</h3><pre><code>* --target elf
   - 生成 Linux x86-64 ELF64 可执行文件，入口为 startup。
   - 系统调用层在 linux.asm；内存/输入输出走 mmap/read/write/exit_group。
   - ELF 动态链接 libc/libm，用于 gcvt/strtod/sqrt 浮点转换。
@@ -949,7 +1086,7 @@ python main.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code
    - break / continue 只能在循环体内（match 内的 break 除外，见第十一节）。
    - goto / label 不能跨函数。
    - public / private 仅在 class 内或 DLL 导出时有效。
-   - ref 已移除（pcrn 0.1.0 新内存模型）；请直接用 a &lt;- b 做深拷贝。
+   - ref 已移除（新内存模型）；请直接用 a &lt;- b 做深拷贝。
    - using 不能跨函数，块结束失效。
 7. self 是隐式的:
    - 方法定义里不写 self，self 不占参数位置。
@@ -1018,7 +1155,7 @@ python main.py compile test.pcrn --target so     # 生成 Linux x86-64 .so</code
     - `free(a)` 只释放 `a` 的副本，不影响通过 `b &lt;- a` 拷贝出来的 `b`；
       对已经为 `null` 的变量再 `free` 是 no-op。
     - 生命周期由程序员显式 `free` 管理，或由进程退出统一回收。</code></pre>
-<footer>pcrn 0.2.3 · 完整语法库 · 由 语法库.txt 自动生成</footer>
+<footer>PCRN 0.7.0 · 完整语法库 · 由 语法库.txt 自动生成</footer>
 </main>
 </div>
 <script>

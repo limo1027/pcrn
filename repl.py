@@ -19,7 +19,8 @@ import os
 import sys
 import time
 
-PCRN_VERSION = "0.2.0"
+from version import (PCRN_VERSION, PCRN_EXPANSION,
+                     PCRN_PRONUNCIATION)
 HISTFILE = os.path.expanduser("~/.pcrn_history")
 
 # ============================================================
@@ -237,7 +238,7 @@ class PcrnRepl:
 
     def print_repl_help(self):
         print(f"""
-pcrn {PCRN_VERSION} REPL Help
+PCRN {PCRN_VERSION} — {PCRN_EXPANSION} ({PCRN_PRONUNCIATION}) REPL Help
 ────────────────────────
 - Press Enter to execute an expression; use print to view results
 - Lines starting with def/class/if/while/for/match/try enter multiline mode; end with end

@@ -178,7 +178,16 @@ def struct_from_native(registry, info, obj):
 class NativeLibrary:
     def __init__(self, path):
         from errors import PcrnException
+        import cpcrn_support
         self.path = path
+        self.raw = None
+        self.cache = {}
+        if cpcrn_support.is_raw_module_file(path):
+            try:
+                self.raw = cpcrn_support.RawModule(path)
+            except cpcrn_support.CpcrnError as e:
+                raise PcrnException('RuntimeError', str(e))
+            return
         load_path = path
         if not os.path.isabs(load_path) and os.path.exists(load_path):
             load_path = os.path.abspath(load_path)
@@ -188,9 +197,10 @@ class NativeLibrary:
         except OSError as e:
             raise PcrnException(
                 'DllNotFoundError', f"failed to load DLL '{path}': {e}")
-        self.cache = {}
 
     def get(self, name):
+        if self.raw is not None:
+            return self.raw.get(name)
         if name in self.cache:
             return self.cache[name]
         try:
@@ -205,12 +215,14 @@ class NativeFunction:
     def __init__(self, library, decl, registry):
         self.library = library
         self.registry = registry
-        self.name, self.params, self.return_type = decl
-        raw = library.get(self.name)
+        self.name, self.params, self.return_type = decl[0], decl[1], decl[2]
+        # cpcrn 导入会带第四个字段：pcrn 侧可见名 / 原生导出名不同。
+        self.export_name = decl[3] if len(decl) > 3 else self.name
+        raw = library.get(self.export_name)
         if raw is None:
             from errors import PcrnException
             raise PcrnException(
-                'AttributeError', f"DLL function '{self.name}' not found")
+                'AttributeError', f"DLL function '{self.export_name}' not found")
         self.raw = raw
         # 返回类型必须按真实 C 类型设置，否则浮点返回值会从错误寄存器读取。
         if self.return_type in ('str', 'cstr', 'ptr', 'wstr') \

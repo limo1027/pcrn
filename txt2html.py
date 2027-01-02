@@ -12,6 +12,8 @@
     python txt2html.py 语法库.txt help.html
 """
 import sys
+from version import (PCRN_VERSION, PCRN_EXPANSION,
+                     PCRN_PRONUNCIATION)
 import re
 import html
 
@@ -116,7 +118,7 @@ def parse(txt: str):
     return blocks
 
 
-def render(blocks, version='0.2.3'):
+def render(blocks, version=PCRN_VERSION):
     # 收集章标题做侧边栏
     chapters = [t for typ, t in blocks if typ == 'chapter']
 
@@ -126,9 +128,9 @@ def render(blocks, version='0.2.3'):
         if typ == 'banner':
             body.append(
                 '<header class="hero">'
-                f'<h1>pcrn {version}</h1>'
-                '<p class="tagline">Readable Native, Python and C · 简单，兼容，极致</p>'
-                '<p class="sub">完整语法库</p>'
+                f'<h1>PCRN {version}</h1>'
+                f'<p class="tagline">PCRN — {PCRN_EXPANSION}</p>'
+                f'<p class="sub">读音 {PCRN_PRONUNCIATION} · 完整语法库</p>'
                 '</header>'
             )
         elif typ == 'chapter':
@@ -159,7 +161,7 @@ def render(blocks, version='0.2.3'):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pcrn {version} 语法库</title>
+<title>PCRN {version} 语法库</title>
 <style>
 :root {{
   --bg:#fff; --fg:#1a1a1a; --muted:#6b7280; --border:#e5e7eb;
@@ -239,7 +241,7 @@ footer {{
   <input id="search" type="search" placeholder="搜索章节 / 小节 / 关键字…">
 </div>
 {''.join(body)}
-<footer>pcrn {version} · 完整语法库 · 由 语法库.txt 自动生成</footer>
+<footer>PCRN {version} · 完整语法库 · 由 语法库.txt 自动生成</footer>
 </main>
 </div>
 <script>

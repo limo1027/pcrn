@@ -19,7 +19,7 @@ class AsmGenerator:
         '__lt__': 'lt', '__gt__': 'gt', '__le__': 'le', '__ge__': 'ge',
     }
 
-    def __init__(self, ir, target='exe', asm=True):
+    def __init__(self, ir, target='exe', asm=True, cpcrn_mode=False):
         self.ir = ir
         self.target = target
         self.lines = []
@@ -48,11 +48,14 @@ class AsmGenerator:
         self.dll_specs = {}
         self.struct_specs = []
         self.export_funcs = []
+        # cpcrn 模块导出表（public + 默认可导出的顶层 C ABI 函数）
+        self.module_export_funcs = []
         self.export_symbols = []
         # 实现了 __asm__ 的类名（编译期内联，不生成运行期方法）
         self.asm_classes = set()
         self._asm_interp = None
         self.asm = asm
+        self.cpcrn_mode = cpcrn_mode
 
     def alloc_raw(self, name, size):
         if name not in self.temp_offset:
@@ -106,15 +109,19 @@ class AsmGenerator:
                 self.struct_specs.append(op)
             elif op[0] == 'dll_import':
                 path = op[1]
-                for fname, params, ret in op[2]:
+                for decl in op[2]:
+                    fname, params, ret = decl[0], decl[1], decl[2]
+                    export_name = decl[3] if len(decl) > 3 else fname
                     parts = []
                     for p in params:
                         mod = p[2]
                         parts.append(p[1] + (':' + mod if mod else ''))
-                    spec = f"{path}|{fname}|{ret}|" + ';'.join(parts)
+                    spec = f"{path}|{export_name}|{ret}|" + ';'.join(parts)
                     self.dll_specs[fname] = spec
             elif op[0] == 'exports':
                 self.export_funcs = list(op[1])
+            elif op[0] == 'module_exports':
+                self.module_export_funcs = list(op[1])
 
         func_ops = []
         main_ops = []
@@ -286,14 +293,16 @@ class AsmGenerator:
 
         self.gen_main(main_ops)
 
+        active_exports = (self.module_export_funcs if self.cpcrn_mode
+                          else self.export_funcs)
         if self.target == 'dll':
-            for name, params, ret in self.export_funcs:
+            for name, params, ret in active_exports:
                 self.gen_export_wrapper(name, params, ret)
         elif self.target == 'so':
-            for name, params, ret in self.export_funcs:
+            for name, params, ret in active_exports:
                 self.gen_linux_export_wrapper(name, params, ret)
 
-        if self.target in ('dll', 'so') and self.export_funcs:
+        if self.target in ('dll', 'so') and active_exports:
             self.emit("")
             self.emit(".data")
             self.emit("pcrn_module_inited dq 0")
@@ -1525,7 +1534,7 @@ class AsmGenerator:
         kind = op[0]
         if kind in ('func_int', 'func_native', 'method_func'):
             return
-        if kind in ('struct_def', 'dll_import', 'exports'):
+        if kind in ('struct_def', 'dll_import', 'exports', 'module_exports'):
             return
         if kind == 'pos':
             self.gen_pos(op)

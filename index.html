@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>pcrn - Readable Native, Python and C</title>
+    <title>PCRN - Pythonic and Characteristic: Readable and Nippy.</title>
     <link rel="icon" type="image/png" href="icon.png">
     <style>
         :root {
@@ -256,12 +256,12 @@
         <header>
             <img src="icon.png" alt="pcrn Icon" class="app-icon">
             <h1>pcrn</h1>
-            <div class="tagline">简单, 兼容, 极致 —— Readable Native, Python and C</div>
+            <div class="tagline">简单, 兼容, 极致 —— Pythonic and Characteristic: Readable and Nippy. · /ˈpiːsərn/</div>
             <div class="badges">
-                <div class="badge"><span>0.2.3</span> 当前版本</div>
+                <div class="badge"><span>0.7.0</span> 当前版本</div>
                 <div class="badge"><span>原生</span> AOT 编译</div>
                 <div class="badge"><span>无</span> CRT 依赖</div>
-                <div class="badge"><span>35.0 KB</span> 极简 EXE</div>
+                <div class="badge"><span>≈140 KB</span> 极简 EXE</div>
                 <div class="badge"><span>100%</span> 开源工具链</div>
             </div>
         </header>
@@ -272,12 +272,12 @@
                 <div class="label">运行时依赖 · 无 CRT 无 VM</div>
             </div>
             <div class="highlight">
-                <div class="num">35.0 KB</div>
-                <div class="label">独立可执行文件体积 (35,840 字节)</div>
+                <div class="num">≈140 KB</div>
+                <div class="label">独立可执行文件体积（无 CRT，当前构建）</div>
             </div>
             <div class="highlight">
                 <div class="num">3</div>
-                <div class="label">编译目标 asm / exe / dll</div>
+                <div class="label">编译目标 asm / exe / dll / elf / so / cpcrn</div>
             </div>
         </div>
 
@@ -290,7 +290,7 @@
             </div>
             <div class="feature">
                 <h3>跑起来像 C</h3>
-                <p>AOT 编译为原生机器码，零虚拟机开销。35.0 KB 独立 exe，无 CRT，不需要安装环境，双击即可运行。</p>
+                <p>AOT 编译为原生机器码，零虚拟机开销。约 140 KB 独立 exe，无 CRT，不需要安装环境，双击即可运行。</p>
             </div>
             <div class="feature">
                 <h3>无缝的底层互操作</h3>
@@ -481,29 +481,32 @@ print(max2(2.5, 1.5))    # 特化为 max2__float</code></pre>
                 </div>
             </div>
             <pre><code># 运行脚本
-python main.py run example/hello.pcrn
+python pcrn.py run example/hello.pcrn
 
-# 编译为原生的 35.0 KB (35,840 字节) 独立 exe
-python main.py compile example/hello.pcrn --target exe
+# 编译为约 140 KB 的独立原生 exe
+python pcrn.py compile example/hello.pcrn --target exe
 
 # 编译为 C ABI 兼容的动态库
-python main.py compile example/lib.pcrn --target dll
+python pcrn.py compile example/lib.pcrn --target dll
 
 # 只生成汇编，不汇编不链接
-python main.py compile example/hello.pcrn --target asm
+python pcrn.py compile example/hello.pcrn --target asm
 
 # 可选：release 模式去掉行列号，体积/速度略优
-python main.py compile example/hello.pcrn --target exe --release</code></pre>
+python pcrn.py compile example/hello.pcrn --target exe --release</code></pre>
         </div>
 
         <h2 class="section-title">当前状态与路线</h2>
         <div class="roadmap">
             <div class="roadmap-col">
-                <h4><span class="pill done">已落地</span> 0.2.3</h4>
+                <h4><span class="pill done">已落地</span> 0.7.0</h4>
                 <ul>
-                    <li>解释器 + AOT（asm / exe / dll）三目标一致</li>
+                    <li>解释器 + AOT（asm / exe / dll / elf / so / cpcrn）</li>
                     <li>有限泛型编译期特化，零装箱</li>
                     <li>生成器、with 上下文、match-case</li>
+                    <li>自定义中缀运算符（优先级 / 左右结合）</li>
+                    <li>包导入、子模块、import *</li>
+                    <li>cpcrn 原始机器码模块 + 内存加载器</li>
                     <li>dll_import 参数修饰 ptr / in / out</li>
                     <li>深拷贝内存模型 + 显式 free</li>
                     <li>运行时错误带行列号定位</li>
@@ -521,7 +524,7 @@ python main.py compile example/hello.pcrn --target exe --release</code></pre>
         </div>
 
         <footer>
-            &copy; 2026 pcrn Project. Built with extreme minimalism. · pcrn 0.2.3
+            &copy; 2026 pcrn Project. Built with extreme minimalism. · PCRN 0.7.0
         </footer>
     </div>
 </body>

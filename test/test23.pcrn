@@ -1,0 +1,88 @@
+# ============================================================
+# test23：自定义中缀运算符
+#   def (a) @ (b): ... end / 单行 <-、类型注解、重载、
+#   [prio N]、默认优先级 8、同优先级左结合、递归、字符串插值。
+#   解释器与 AOT 必须输出一致。
+# ============================================================
+from unittest import check, finish
+import op_helpers
+
+# 前向引用：@ 的定义在后面；解析器预扫描已知道它是运算符。
+def later(int x) -> int:
+    return x @ 1
+end
+
+def (int a) @ (int b) -> int:
+    return a * 10 + b
+end
+
+# 同名运算符按参数类型重载；优先级必须一致（都默认 8）。
+def (str a) @ (str b) -> str:
+    return a + ":" + b
+end
+
+def (int a) ?: (int b) -> int <- (a)+(b)-(a)*(b)
+
+def (int a) <> (int b) [prio 9] -> int:
+    return a * 100 + b
+end
+
+def (int a) <!> (int b) [prio 9; right] -> int:
+    return a * 10 + b
+end
+
+def (int a) |^ (int b) [prio 11] -> int <- a * 100 + b
+
+def (int a) %^ (int b) [prio 10] -> int <- a + b
+
+def (bool a) @@ (bool b) [prio -1] -> bool:
+    return a and b
+end
+
+def (int a) +++ (int b) [prio 9] -> int:
+    if a <= 0:
+        return b
+    end
+    return 1 + ((a - 1) +++ b)
+end
+
+check("operator pre-scan enables forward use", later(2) == 21)
+check("typed multi-line operator", (2 @ 3) == 23)
+check("operator overloading", ("a" @ "b") == "a:b")
+check("default priority is 8 and binds like + (left)",
+      (2 @ 3 + 4) == 27 and (2 + 3 @ 4) == 54)
+check("?: is an ordinary user-defined operator", (2 ?: 3) == -1)
+check("explicit priority 9 binds tighter than +",
+      (2 + 3 <> 4) == 306 and (2 <> 3 + 4) == 207)
+check("priority 11 binds tighter than * and **",
+      (2 * 3 |^ 4) == 608 and (2 |^ 3 * 4) == 812)
+check("priority 10 shares a left-associative layer with **",
+      (2 ** 3 %^ 4) == 12 and (2 %^ 3 ** 2) == 25)
+check("negative priority binds looser than or",
+      (false @@ false or true) == false and (true or false @@ false) == false)
+check("custom operator recursion", (5 +++ 7) == 12)
+check("same priority is left-associative",
+      (10 ?: 2 @ 3) == -77 and (10 @ 2 ?: 3) == -201)
+check("equality is looser than relational comparison",
+      not (0 == 1 < 2))
+check("custom operators work in interpolation",
+      "${2 @ 3}" == "23")
+check("custom operators work in conditional expressions",
+      (1 if 2 ?: 3 < 0 else 0) == 1)
+
+check("10 <!> 20 <!> 10 = 310", 10 <!> 20 <!> 10 == 310)
+class Box:
+    def __init__(int v):
+        self.v <- v
+    end
+
+    def combine(int x) -> int:
+        return self.v @ x
+    end
+end
+
+check("custom operator inside a class method", Box(4).combine(5) == 45)
+check("custom operator imported from a source module",
+      (2 + 3 |> 4) == 14 and (2 |> 3 + 4) == 11)
+
+finish()

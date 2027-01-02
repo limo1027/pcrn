@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-pcrn (Readable Native, Python and C) 解释器 / AOT 编译器 / 缓存工具
+PCRN — Pythonic and Characteristic: Readable and Nippy.
+读音：/ˈpiːsərn/    版本：0.7.0
+解释器 / AOT 编译器 / 缓存工具
 
-用法（打包成 exe 后，假设可执行文件为 main.exe）:
-  main                                         # 交互式 REPL
-  main test.pcrn                                # 解释执行（兼容旧用法）
-  main run test.pcrn                            # 解释执行
-  main compile test.pcrn                        # AOT 编译到 .asm
-  main compile test.pcrn --target exe           # AOT 编译到 .exe
-  main dump test.pcrnc                          # 反汇编缓存为文本
-  main load test.pcrnc.txt -o x.pcrnc            # 从文本重建缓存（调试用）
+用法（打包成 exe 后，假设可执行文件为 pcrn.exe）:
+  pcrn                                         # 交互式 REPL
+  pcrn test.pcrn                                # 解释执行（兼容旧用法）
+  pcrn run test.pcrn                            # 解释执行
+  pcrn compile test.pcrn                        # AOT 编译到 .asm
+  pcrn compile test.pcrn --target exe           # AOT 编译到 .exe
+  pcrn compile test.pcrn --target cpcrn        # 编译成原始机器码模块
+  pcrn dump test.pcrnc                          # 反汇编缓存为文本
+  pcrn load test.pcrnc.txt -o x.pcrnc            # 从文本重建缓存（调试用）
 
 用法（用 Python 运行）:
-  python main.py                               # 交互式 REPL
-  python main.py test.pcrn                      # 解释执行（兼容旧用法）
-  python main.py run test.pcrn                  # 解释执行
-  python main.py compile test.pcrn --target exe # AOT 编译到 .exe
-  python main.py dump test.pcrnc                # 反汇编缓存为文本
-  python main.py load test.pcrnc.txt -o x.pcrnc  # 从文本重建缓存（调试用）
+  python pcrn.py                               # 交互式 REPL
+  python pcrn.py test.pcrn                      # 解释执行（兼容旧用法）
+  python pcrn.py run test.pcrn                  # 解释执行
+  python pcrn.py compile test.pcrn --target exe # AOT 编译到 .exe
+  python pcrn.py compile test.pcrn --target cpcrn # 编译成 .cpcrn 模块
+  python pcrn.py dump test.pcrnc                # 反汇编缓存为文本
+  python pcrn.py load test.pcrnc.txt -o x.pcrnc  # 从文本重建缓存（调试用）
 """
 
 import argparse
+import os
 import pathlib
 import subprocess
 import sys
@@ -30,7 +35,7 @@ import dl
 import repl
 from token_parse import split_token
 from ast_parse import Parser
-from class_and_vars import (ImportStmt, ExprStmt, Call, Variable,
+from class_and_vars import (ExprStmt, Call, Variable,
                             Assign, Swap, Binary, Program)
 from checker import Checker, CheckError
 from compiler import Compiler, CompileError
@@ -40,14 +45,25 @@ from asm import AsmGenerator
 from optimizer import Optimizer
 import uasm
 import link
+import cpcrn_support
+import operator_loader
+from version import (PCRN_VERSION, PCRN_EXPANSION,
+                     PCRN_PRONUNCIATION)
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parent
 
 
 def runtime_path(relative: str) -> pathlib.Path:
-    """获取工具/运行时路径：打包后基于 exe 所在目录，开发时基于脚本目录"""
-    if getattr(sys, 'frozen', False):
-        base = pathlib.Path(sys.executable).resolve().parent
+    """获取运行时资源路径。
+
+    Nuitka 独立/单文件打包等打包模式下，运行时资源
+    （asm / lib）随 exe 放在 sys.executable 同目录或 sys._MEIPASS；开发时
+    基于脚本目录。打包目录必须是可写的（AOT 会缓存运行库 .obj）。
+    """
+    if getattr(sys, 'frozen', False) or '__compiled__' in globals():
+        meipass = getattr(sys, '_MEIPASS', None)
+        base = (pathlib.Path(meipass) if meipass
+                else pathlib.Path(sys.executable).resolve().parent)
     else:
         base = pathlib.Path(__file__).resolve().parent
     return base / relative
@@ -59,54 +75,50 @@ ROOT_DIR = runtime_path(".")
 # ============================================================
 # 编译（带缓存）
 # ============================================================
-# 模块搜索目录（与 checker / compiler 保持一致）
-MODULE_SEARCH_DIRS = (pathlib.Path('.'),
-                      pathlib.Path('lib'),)
+def collect_imported_files(content, seen=None, source_dir=None):
+    """递归收集源码 import 的模块文件（只处理顶层 import）。
 
-
-def resolve_module_path(module):
-    """把 import 的模块名解析成 .pcrn 文件；找不到返回 None。"""
-    for base in MODULE_SEARCH_DIRS:
-        candidate = base / (module + '.pcrn')
-        if candidate.exists():
-            return candidate
-    return None
-
-
-def collect_imported_files(content, seen=None):
-    """递归收集源码 import 的模块文件（只处理顶层 import）。"""
+    包含实际被选中的 .cpcrn 原生模块文件：它变化时同样要让缓存失效。
+    """
     if seen is None:
         seen = set()
     files = set()
     try:
-        program = Parser(split_token(content)).parse()
-    except (LexerError, ParseError):
+        imports = operator_loader.scan_imports(split_token(content))
+    except LexerError:
         return files
-    for stmt in program.body:
-        if not isinstance(stmt, ImportStmt):
-            continue
-        path = resolve_module_path(stmt.module)
-        if path is None:
-            continue
-        try:
-            key = path.resolve()
-        except OSError:
-            key = path
-        if key in seen:
-            continue
-        seen.add(key)
-        files.add(path)
-        try:
-            sub = path.read_text(encoding='utf-8')
-        except OSError:
-            continue
-        files |= collect_imported_files(sub, seen)
+    for module, _alias, _names in imports:
+        scan = [(p, True) for p in cpcrn_support.package_parents(module)]
+        scan.append((module, False))
+        for name, is_parent in scan:
+            try:
+                ref = cpcrn_support.find_module(name, source_dir)
+            except cpcrn_support.CpcrnError:
+                continue
+            if ref is None or (is_parent and not ref.is_package):
+                continue
+            path = ref.path
+            try:
+                key = path.resolve()
+            except OSError:
+                key = path
+            if key in seen:
+                continue
+            seen.add(key)
+            files.add(path)
+            # cpcrn 是二进制模块，不继续解析；源码模块递归展开 import。
+            if ref.kind == 'source':
+                try:
+                    sub = path.read_text(encoding='utf-8')
+                except OSError:
+                    continue
+                files |= collect_imported_files(sub, seen, source_dir)
     return files
 
 
-def newer_imported_file(content, cache_mtime):
+def newer_imported_file(content, cache_mtime, source_dir=None):
     """返回比缓存更新的被 import 模块文件；没有则返回 None。"""
-    for path in collect_imported_files(content):
+    for path in collect_imported_files(content, source_dir=source_dir):
         try:
             if path.stat().st_mtime > cache_mtime:
                 return path
@@ -163,7 +175,9 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
                     pass
 
             if fresh and cache_mtime is not None:
-                newer = newer_imported_file(content, cache_mtime)
+                newer = newer_imported_file(
+                    content, cache_mtime,
+                    source_path.parent if source_path is not None else None)
                 if newer is not None:
                     fresh = False
                     reason = f"imported module is newer than cache: {newer}"
@@ -192,14 +206,17 @@ def compile_with_cache(content, aot_mode, cache_path, no_cache=False,
         sys.exit(1)
 
     try:
-        parser = Parser(tokens)
+        extras = operator_loader.collect_imported_operators(
+            content, source_path_without_file)
+        parser = Parser(tokens, extras)
         program = parser.parse()
-    except ParseError as e:
+    except (ParseError, LexerError,
+            operator_loader.OperatorDiscoveryError) as e:
         print(f"Syntax error: {e}", file=sys.stderr)
         sys.exit(1)
 
     if not without_check:
-        checker = Checker(source_path_without_file)
+        checker = Checker(source_path_without_file, aot_mode=aot_mode)
         try:
             warnings = checker.check(program)
             for w in warnings:
@@ -313,11 +330,11 @@ def run_pcrn(content, source_path=None, without_check=False,
 # REPL：表达式回显包装
 # ============================================================
 
-def try_wrap_print(content):
+def try_wrap_print(content, extra_operators=None):
     """整段输入是一条表达式语句时，包装成 print(expr) 供 REPL 回显；
     否则返回 None 按普通语句执行。"""
     try:
-        program = Parser(split_token(content)).parse()
+        program = Parser(split_token(content), extra_operators).parse()
     except Exception:
         return None
     body = getattr(program, 'body', None)
@@ -372,6 +389,8 @@ def make_repl_runner(args):
 
     # 本会话已定义的全局名（初始为空，随执行累积）
     defined = set()
+    # 本会话已定义/导入的自定义运算符（跨片段沿用优先级）
+    session_operators = {}
 
     def _filter_warnings(warnings):
         """滤掉指向会话中已定义全局名的'未定义变量'误报"""
@@ -388,8 +407,25 @@ def make_repl_runner(args):
         return out
 
     def run_fragment(source, source_path=None):
+        try:
+            imported_ops = operator_loader.collect_imported_operators(
+                source, source_path.parent if source_path is not None else '.')
+        except operator_loader.OperatorDiscoveryError:
+            imported_ops = {}
+        extras = dict(session_operators)
+        for op, info in imported_ops.items():
+            old = extras.get(op)
+            if old is None:
+                extras[op] = info
+            elif old.get('prio') != info.get('prio') \
+                    or old.get('assoc', 'left') != info.get('assoc', 'left'):
+                raise ParseError(
+                    f"Operator '{op}' has conflicting priority/associativity: "
+                    f"{old.get('prio')}/{old.get('assoc', 'left')} vs "
+                    f"{info.get('prio')}/{info.get('assoc', 'left')}", 0, 0)
+
         # 表达式自动回显:返回 None / 源码文本 / 现成 Program(AST)
-        wrapped = try_wrap_print(source)
+        wrapped = try_wrap_print(source, extras)
         if wrapped is None or isinstance(wrapped, Program):
             src = source if wrapped is None else None
             program = wrapped
@@ -399,7 +435,7 @@ def make_repl_runner(args):
 
         if program is None:
             tokens = split_token(src)           # LexerError 向上抛
-            program = Parser(tokens).parse()    # ParseError
+            program = Parser(tokens, extras).parse()    # ParseError
 
         if not without_check:
             checker = Checker()
@@ -418,6 +454,7 @@ def make_repl_runner(args):
 
         vm = VM(ir, exception_table, interp.globals, interp)
         vm.run()
+        session_operators.update(program.custom_operators)
         defined.update(interp.globals.keys())
         return interp
 
@@ -528,7 +565,13 @@ def compile_aot(content, source_path, args, remove_output=None):
         used_cache=getattr(args, 'used_cache', False),
         release=release)
 
-    gen = AsmGenerator(ir, target=args.target, asm=not args.no_asm)
+    target = args.target
+    # cpcrn 是“带模块清单的原生共享库”：Windows 用 DLL 后端，Linux 用 so 后端。
+    backend_target = target
+    if target == 'cpcrn':
+        backend_target = 'dll' if os.name == 'nt' else 'so'
+    gen = AsmGenerator(ir, target=backend_target, asm=not args.no_asm,
+                       cpcrn_mode=(target == 'cpcrn'))
     asm = gen.generate()
 
     if args.output:
@@ -541,7 +584,7 @@ def compile_aot(content, source_path, args, remove_output=None):
     asm_file.write_text(asm, encoding='utf-8')
     print(f"Generated assembly: {asm_file}")
 
-    if args.target == 'asm':
+    if target == 'asm':
         if remove_output:
             # .asm 是最终产物，保留；只清理编译缓存。
             try:
@@ -554,13 +597,13 @@ def compile_aot(content, source_path, args, remove_output=None):
     # ---------- 组装 + 链接 ----------
     # 使用纯 Python 的 uasm.py / link.py 汇编与链接，不依赖 MSVC。
     obj_file = asm_file.with_suffix('.obj')
-    if args.target in ('elf', 'so'):
+    if backend_target in ('elf', 'so'):
         obj_file = asm_file.with_suffix('.o')
     verbose = getattr(args, 'verbose', False)
 
     # 1. 汇编用户代码
     try:
-        obj_format = 'elf' if args.target in ('elf', 'so') else 'coff'
+        obj_format = 'elf' if backend_target in ('elf', 'so') else 'coff'
         assemble_to_obj(asm_file, obj_file, format=obj_format,
                         verbose=verbose)
     except ToolError as e:
@@ -570,7 +613,7 @@ def compile_aot(content, source_path, args, remove_output=None):
     # 2. 汇编运行时。全部由项目内置 uasm.py 完成，不再依赖 C 编译器。
     #    both.asm 平台无关；windows.asm 提供 Win32 平台层，linux.asm 提供
     #    Linux 系统调用平台层。setjmp.asm 是两边共用的异常/动态调用桥。
-    platform = 'linux' if args.target in ('elf', 'so') else 'windows'
+    platform = 'linux' if backend_target in ('elf', 'so') else 'windows'
     runtime_objs = []
     for asm_path in [ROOT_DIR / 'both.asm', ROOT_DIR / (platform + '.asm'),
                      ROOT_DIR / 'setjmp.asm']:
@@ -586,10 +629,16 @@ def compile_aot(content, source_path, args, remove_output=None):
             obj_name = ('windows.obj' if platform == 'windows'
                         else 'linux.o')
         runtime_obj = ROOT_DIR / obj_name
+        # 单文件打包后 uasm.py 在归档里，不一定作为源码文件解压到资源
+        # 目录；只有源文件存在时才用它判断运行库对象是否过期。
+        uasm_source = ROOT_DIR / 'uasm.py'
+        uasm_is_newer = False
+        if runtime_obj.exists() and uasm_source.exists():
+            uasm_is_newer = (uasm_source.stat().st_mtime
+                             > runtime_obj.stat().st_mtime)
         if (not runtime_obj.exists()
                 or asm_path.stat().st_mtime > runtime_obj.stat().st_mtime
-                or (ROOT_DIR / 'uasm.py').stat().st_mtime >
-                runtime_obj.stat().st_mtime):
+                or uasm_is_newer):
             try:
                 assemble_to_obj(
                     asm_path, runtime_obj, format=obj_format,
@@ -599,27 +648,34 @@ def compile_aot(content, source_path, args, remove_output=None):
                 sys.exit(1)
         runtime_objs.append(runtime_obj)
 
-    if args.target == 'dll':
+    if target == 'dll':
         if args.output:
             out_file = args.output.with_suffix('.dll')
         elif source_path is not None:
             out_file = source_path.with_suffix('.dll')
         else:
             out_file = pathlib.Path('a.dll')
-    elif args.target == 'elf':
+    elif target == 'elf':
         if args.output:
             out_file = args.output.with_suffix('.elf')
         elif source_path is not None:
             out_file = source_path.with_suffix('.elf')
         else:
             out_file = pathlib.Path('a.elf')
-    elif args.target == 'so':
+    elif target == 'so':
         if args.output:
             out_file = args.output.with_suffix('.so')
         elif source_path is not None:
             out_file = source_path.with_suffix('.so')
         else:
             out_file = pathlib.Path('a.so')
+    elif target == 'cpcrn':
+        if args.output:
+            out_file = args.output.with_suffix('.cpcrn')
+        elif source_path is not None:
+            out_file = source_path.with_suffix('.cpcrn')
+        else:
+            out_file = pathlib.Path('a.cpcrn')
     else:
         if args.output:
             out_file = args.output.with_suffix('.exe')
@@ -629,17 +685,46 @@ def compile_aot(content, source_path, args, remove_output=None):
             out_file = pathlib.Path('a.exe')
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # 4. 链接
-    try:
-        link_to_binary(
-            [obj_file, *runtime_objs],
-            out_file, args.target, gen.export_symbols,
-            verbose=verbose)
-    except ToolError as e:
-        print(f"Link error: {e}", file=sys.stderr)
-        sys.exit(1)
-    kind = {'dll': 'DLL', 'elf': 'ELF executable', 'so': 'shared library'}.get(
-        args.target, 'executable')
+    if target == 'cpcrn':
+        # cpcrn 不生成 PE/ELF：合并目标文件后展开成原始可执行映像 + 清单。
+        try:
+            modules = [link.load_module(str(o))
+                       for o in [obj_file, *runtime_objs]]
+            wrappers = [wrapper for _, wrapper in gen.export_symbols]
+            merged = link.merge_objects(modules, exports=wrappers, dll=True)
+            image, raw_info = link.build_raw_image(
+                merged, export_pairs=gen.export_symbols,
+                platform=cpcrn_support.target_platform())
+            export_table = gen.module_export_funcs
+            exports = [
+                (name, [(p[0], p[1]) for p in params], ret)
+                for name, params, ret in export_table
+            ]
+            manifest = cpcrn_support.build_manifest(
+                raw_info, exports,
+                source_hash=dl.make_src_hash(content).hex(),
+                source=content)
+            cpcrn_support.write_raw_module(out_file, image, manifest)
+        except (OSError, ValueError, NotImplementedError,
+                cpcrn_support.CpcrnError) as e:
+            print(f"cpcrn module error: {e}", file=sys.stderr)
+            sys.exit(1)
+        if verbose:
+            print(f"[cpcrn] {out_file}: {len(image)} bytes image, "
+                  f"{raw_info['image_size']} bytes memory, "
+                  f"{len(manifest['relocs'])} relocs", file=sys.stderr)
+    else:
+        # 4. 链接
+        try:
+            link_to_binary(
+                [obj_file, *runtime_objs],
+                out_file, backend_target, gen.export_symbols,
+                verbose=verbose)
+        except ToolError as e:
+            print(f"Link error: {e}", file=sys.stderr)
+            sys.exit(1)
+    kind = {'dll': 'DLL', 'elf': 'ELF executable', 'so': 'shared library',
+            'cpcrn': 'cpcrn module'}.get(target, 'executable')
     print(f"Generated {kind}: {out_file}")
 
     if remove_output:
@@ -666,8 +751,8 @@ def compile_aot(content, source_path, args, remove_output=None):
 def prog_name():
     """根据运行方式确定 -h / usage 中显示的程序名。
 
-    - 打包后的 exe（sys.frozen 存在）：显示 exe 文件名（如 main）
-    - 用 python 运行：显示 python main.py
+     - 打包后的 exe（sys.frozen 或 __compiled__）：显示 exe 文件名
+     - 用 python 运行：显示 python pcrn.py
     """
     if getattr(sys, 'frozen', False) or '__compiled__' in globals():
         return pathlib.Path(sys.argv[0]).stem or 'main'
@@ -677,8 +762,11 @@ def prog_name():
 def build_parser():
     parser = argparse.ArgumentParser(
         prog=prog_name(),
-        description='pcrn (Readable Native, Python and C) interpreter / AOT compiler / cache tool',
+        description=f'PCRN {PCRN_VERSION} — {PCRN_EXPANSION} '
+                    f'({PCRN_PRONUNCIATION}) interpreter / AOT compiler / cache tool',
     )
+    parser.add_argument('--version', action='version',
+                        version=f'PCRN {PCRN_VERSION}')
     parser.add_argument('--no-dll', action='store_true',
                         help='Disable dll_import in the REPL (allowed by default)')
     sub = parser.add_subparsers(dest='cmd')
@@ -701,11 +789,12 @@ def build_parser():
     # ---- compile ----
     p_compile = sub.add_parser('compile', help='AOT compile .pcrn')
     p_compile.add_argument('source', type=pathlib.Path)
-    p_compile.add_argument('--target', choices=['asm', 'exe', 'dll', 'elf', 'so'],
+    p_compile.add_argument('--target', choices=['asm', 'exe', 'dll', 'elf', 'so', 'cpcrn'],
                            default='exe',
                            help='Target: asm (generate .asm only) / exe (generate .exe)'
                                 ' / dll (generate .dll) / elf (Linux x86-64 ELF executable)'
-                                ' / so (Linux x86-64 shared library)')
+                                ' / so (Linux x86-64 shared library)'
+                                ' / cpcrn (precompiled pcrn module)')
     p_compile.add_argument('-o', '--output', type=pathlib.Path,
                            help='Output file (.asm / .exe)')
     p_compile.add_argument('--no-asm', action='store_true',
@@ -753,7 +842,7 @@ def build_parser():
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    # 兼容旧用法：python main.py test.pcrn -> python main.py run test.pcrn
+    # 兼容旧用法：python pcrn.py test.pcrn -> python pcrn.py run test.pcrn
     if argv and argv[0] not in ('run', 'compile', 'dump', 'load') \
             and not argv[0].startswith('-'):
         argv.insert(0, 'run')

@@ -1,22 +1,22 @@
-# pcrn 0.1.0 实现说明
+# PCRN 0.7.0 实现说明
 
-本目录是 pcrn（Readable Native, Python and C）解释器 + AOT 原生编译器。
+PCRN — Pythonic and Characteristic: Readable and Nippy.
+
+读音：/ˈpiːsərn/
+
+本目录是 PCRN 解释器 + AOT 原生编译器。
 
 ## 运行
 
 ```powershell
-python pcrn.py run example/general_test.pcrn     # 解释执行
-python pcrn.py run example/dll_test.pcrn         # dll_import 示例
-python pcrn.py run example/ask_dialog.pcrn       # 是/否询问框
-python pcrn.py run example/file_dialog.pcrn      # 文件选择框（纯 pcrn + struct）
-python pcrn.py example/general_test.pcrn         # 同上（旧写法）
+python pcrn.py run example/demo.pcrn             # 综合演示
+python pcrn.py run example/fs_test.pcrn          # 文件系统库测试
 python pcrn.py                                  # REPL
-python pcrn.py compile example/simple.pcrn --target asm
-python pcrn.py compile example/simple.pcrn --target exe
-python pcrn.py compile example/simple.pcrn --target dll
-python pcrn.py compile example/fs.pcrn --target dll
-python pcrn.py compile example/fs.pcrn --target dll --remove-output
-python pcrn.py run example/fs_usage.pcrn
+python pcrn.py compile example/example2.pcrn --target asm
+python pcrn.py compile example/example2.pcrn --target exe
+python pcrn.py compile example/example2.pcrn --target dll
+python pcrn.py compile lib/fs.pcrn --target dll
+python pcrn.py compile lib/fs.pcrn --target cpcrn
 ```
 
 - `compile --target asm` 只生成汇编文本。
@@ -26,10 +26,12 @@ python pcrn.py run example/fs_usage.pcrn
   不再需要 C 编译器或预编译的 `runtime.obj`。
 - `compile --target dll` 生成无 CRT 的 `.dll`，只导出 `public def` 的顶层函数
   （C ABI 包装符号 + PE 导出表）。
+- `compile --target cpcrn` 生成无 PE/ELF 头的原始机器码模块 `.cpcrn`；
+  解释器在 import 时申请可执行内存并加载，AOT 宿主使用清单内嵌源码内联。
 - `compile --target elf` / `--target so` 生成 Linux x86-64 ELF64 可执行文件与
   SysV AMD64 ABI 共享库；`.so` 导出同样只暴露 `public def` 的顶层函数。
 - `compile --remove-output` 在成功链接后删除本次生成的中间文件
-  （`.asm` / `.obj` / `.o` / `.pcrnc`），只保留最终 `.exe` / `.dll` / `.elf` / `.so`。
+  （`.asm` / `.obj` / `.o` / `.pcrnc`），只保留最终 `.exe` / `.dll` / `.elf` / `.so` / `.cpcrn`。
   `--target asm` 时保留 `.asm`，只清理编译缓存。
 - AOT 运行时用于生成和 Python `repr` 一致的“最短 round-trip”浮点字符串：
   Windows 动态加载 `ucrtbase.dll`（Windows 自带）里的 `_gcvt` / `strtod` / `sqrt`，
@@ -43,7 +45,7 @@ python pcrn.py run example/fs_usage.pcrn
 ## 测试
 
 ```powershell
-python test/test.py        # 完整回归：test1..test22 一致性 + 崩溃/release + 生成器/async 负例 + 动态库
+python test/test.py        # 完整回归：test1..test23 一致性 + 负例 + DLL/cpcrn + 包/import *
 ```
 
 `test/test.py` 对每个 `testN.pcrn`：`compile --remove-output -o temp/testN.exe` →
@@ -82,10 +84,10 @@ Linux 的 `str` 导出/导入按 UTF-8 `char*` 传递。
 | `test/test20.pcrn` | 函数装饰器脱糖（返回、包装、替换、默认参数、生成器） | 13 |
 | `test/test21.pcrn` | i32/i64/float/double/bool 原生标量特化与通用回退 | 13 |
 | `test/test22.pcrn` | async/await（惰性 coroutine、嵌套、方法、异常、单次性） | 20 |
+| `test/test23.pcrn` | 自定义中缀运算符（优先级/结合性/重载/源码模块导入） | 17 |
 
-另外 `self_hosting/` 下是用 pcrn 重写工具链的移植（见 `self_hosting/README.md`），
-`python self_hosting/test_token_parse.py` 会把 pcrn 版词法器与 Python 版逐
-token 对比。
+回归还覆盖：cpcrn 原始机器码模块与内存加载、包目录 `__init__`、子模块、
+`import *`、自定义运算符负例，以及 DLL 导出/`dll_import` 端到端。
 
 `test1` ～ `test10` 的测试类都同时写了 `__exec__`（解释执行走它）和
 `__asm__`（AOT 走内联），所以同一份脚本两种模式都能跑、输出逐行相同；
@@ -256,9 +258,9 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
   xmm0-xmm7、溢出参数按顺序走栈）动态调用；`str` 使用 UTF-8 `char*`。
   `--target so` 生成的 `pcrn_export_<name>` 包装按同一套 SysV ABI 转换参数/返回值，
   解释器侧的 `dll_support.py` 在 Linux 使用 `ctypes.CDLL`。
-- `example/fs.pcrn` 是纯 pcrn 文件系统库（`CreateFileW`/`FindFirstFileW` 等）。
-  `example/fs_usage.pcrn` 是它的使用测试脚本；`tests/test_fs.py` 会编译成 DLL
-  并在解释器与 AOT 下逐字节比对输出。
+- `lib/fs.pcrn` 是纯 pcrn 文件系统库（`CreateFileW`/`FindFirstFileW` 等）。
+  `example/fs_test.pcrn` 是它的使用测试脚本；`test/test.py` 的 DLL/cpcrn
+  端到端用例覆盖了解释器与 AOT 的一致性。
 
 ### 值语义（AOT 运行时，与解释器对齐）
 
@@ -288,7 +290,7 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
   AOT 的 `runtime_is_type` 与解释器的 `Interpreter.is_type` 对齐：内置类型按 Value
   标签判断，类和异常实例沿继承链（`is_class_a` / `PcrnClass.has_base_named`）判断。
   和 `except` 的区别是：`is Exception` **没有**「匹配一切」的免费通道。
-- 字符串热路径（`self_hosting/` 的移植把 pcrn 自己当用户跑了一遍才发现）：
+- 字符串热路径：
   - `str_info()` 按指针缓存「字节数 / 码点数 / 是否 ASCII」，所以 `len(s)`、
     `s[i]` 都是 O(1)；纯 ASCII 时取单字符直接返回静态表里的 1 字节串（不分配）。
     没有这层缓存，AOT 里逐字符扫源码会退化成 O(n²)（`s[i]` 每次都从头按码点扫）。
@@ -319,7 +321,7 @@ ELF 可执行文件与共享库。Linux 共享库导出遵循 SysV AMD64 ABI，`
 5. **random / id / hash**：本身依赖实际随机种子，两边数值不保证相同。
 6. **原生异常规则**：`return` 位于 try 体内时 `finally` 不会执行（解释器和 AOT
    行为一致，但和文档“finally 无论是否报错都执行”仍有差距）。
-7. **内存模型（pcrn 0.1.0）**：
+7. **内存模型**：
    - `a <- b` 是深拷贝（嵌套 list/dict/struct/instance/str/buffer 一起复制）；
      list/dict/instance/struct 的元素/属性插入容器时同样深拷贝，每个变量/容器
      独占一份数据。
